@@ -1,0 +1,158 @@
+import { useState, type ReactNode } from 'react'
+import { Button, Controls, inputClass, Note, Sim, Stats } from '../components/ui'
+import { h32, makeRandom } from '../lib/hash'
+import { nf, pct } from '../lib/format'
+
+const random = makeRandom(7)
+
+/** Les k positions d'un mot (double hachage : h1 + i·h2 mod m). */
+function hashed(word: string, m: number, k: number) {
+  const a = h32(word, 1)
+  const b = h32(word, 2) | 1
+  return Array.from({ length: k }, (_, i) => ((a + Math.imul(i, b)) >>> 0) % m)
+}
+
+type Message = { tone: 'ok' | 'bad' | 'info'; text: ReactNode }
+
+/**
+ * Filtre de Bloom de m bits et k fonctions de hachage : insérer, tester, voir les faux positifs.
+ * @param m taille initiale (16 à 64)
+ * @param k nombre initial de fonctions de hachage
+ */
+export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed }: { m?: number; k?: number; fixed?: Record<string, number[]> }) {
+  /** Positions imposées par `fixed` (pour reproduire un exemple), tant que m et k n'ont pas changé. */
+  const positions = (w: string, m: number, k: number) => (fixed?.[w] && m === m0 && k === k0 ? fixed[w] : hashed(w, m, k))
+  const [m, setM] = useState(m0)
+  const [k, setK] = useState(k0)
+  const [bits, setBits] = useState<number[]>(() => Array(m0).fill(0))
+  const [words, setWords] = useState<string[]>([])
+  const [word, setWord] = useState('chat')
+  const [marked, setMarked] = useState<number[]>([])
+  const [zero, setZero] = useState(-1)
+  const [tests, setTests] = useState({ total: 0, fp: 0 })
+  const [msg, setMsg] = useState<Message | null>(null)
+
+  const reset = (newM = m, newK = k) => {
+    setM(newM)
+    setK(newK)
+    setBits(Array(newM).fill(0))
+    setWords([])
+    setMarked([])
+    setZero(-1)
+    setTests({ total: 0, fp: 0 })
+    setMsg(null)
+  }
+
+  const insert = (list: string[]) => {
+    const next = [...bits]
+    let last: number[] = []
+    for (const w of list) {
+      last = positions(w, m, k)
+      last.forEach((i) => (next[i] = 1))
+    }
+    setBits(next)
+    setWords((ws) => [...new Set([...ws, ...list])])
+    setMarked(list.length === 1 ? last : [])
+    setZero(-1)
+    return last
+  }
+
+  const add = (w: string) => {
+    w = w.trim()
+    if (!w) return
+    const p = insert([w])
+    setMsg({ tone: 'info', text: <>« {w} » → bits {p.join(', ')} mis à 1.</> })
+  }
+
+  const test = (w: string) => {
+    w = w.trim()
+    if (!w) return
+    const p = positions(w, m, k)
+    const z = p.find((i) => !bits[i])
+    setMarked(p)
+    setZero(z ?? -1)
+    const fp = z === undefined && !words.includes(w)
+    setTests((t) => ({ total: t.total + 1, fp: t.fp + (fp ? 1 : 0) }))
+    if (z !== undefined)
+      setMsg({ tone: 'ok', text: <>✓ « {w} » est <b>absent, c'est certain</b> : le bit {z} vaut 0 (bits testés {p.join(', ')}).</> })
+    else if (!fp)
+      setMsg({ tone: 'ok', text: <>✓ « {w} » : <b>probablement présent</b>, et il a bien été inséré.</> })
+    else
+      setMsg({ tone: 'bad', text: <>❌ <b>Faux positif</b> : les bits {p.join(', ')} sont tous à 1, mais « {w} » n'a jamais été inséré.</> })
+  }
+
+  const ones = bits.reduce((s, b) => s + b, 0)
+  const theory = Math.pow(1 - Math.exp((-k * words.length) / m), k)
+
+  return (
+    <Sim>
+      <Controls>
+        <label className="text-sm text-slate-500">
+          m = <b className="text-slate-800">{m}</b> bits{' '}
+          <input type="range" min={16} max={64} step={8} value={m} onChange={(e) => reset(+e.target.value, k)} className="align-middle accent-sky-600" />
+        </label>
+        <label className="text-sm text-slate-500">
+          k = <b className="text-slate-800">{k}</b>{' '}
+          <input type="range" min={1} max={6} value={k} onChange={(e) => reset(m, +e.target.value)} className="align-middle accent-sky-600" />
+        </label>
+      </Controls>
+      <Controls>
+        <input
+          className={`${inputClass} w-40`}
+          value={word}
+          aria-label="Mot"
+          onChange={(e) => setWord(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add(word)}
+        />
+        <Button variant="primary" onClick={() => add(word)}>Insérer</Button>
+        <Button onClick={() => test(word)}>Tester</Button>
+        <Button onClick={() => { insert(Array.from({ length: 10 }, () => `mot${Math.floor(random() * 1e6)}`)); setMsg({ tone: 'info', text: '10 mots aléatoires insérés. Testez maintenant des mots jamais vus.' }) }}>
+          +10 mots aléatoires
+        </Button>
+        <Button onClick={() => reset()}>Vider</Button>
+      </Controls>
+      <Controls>
+        <span className="text-sm text-slate-500">Scénario de la diapo 7 :</span>
+        <Button onClick={() => { insert(['chat', 'chien']); setMsg({ tone: 'info', text: '« chat » et « chien » insérés.' }) }}>Insérer chat, chien</Button>
+        <Button onClick={() => { setWord('lapin'); test('lapin') }}>Tester lapin</Button>
+        <Button onClick={() => { setWord('souris'); test('souris') }}>Tester souris</Button>
+      </Controls>
+
+      <div className="my-3 grid grid-cols-[repeat(auto-fill,minmax(34px,1fr))] gap-1">
+        {bits.map((b, i) => (
+          <div
+            key={i}
+            className={[
+              'grid aspect-square place-items-center rounded font-mono text-xs transition-colors',
+              b ? 'bg-bloom text-white' : 'border border-gray-200 bg-slate-100 text-slate-400',
+              marked.includes(i) ? (i === zero ? 'outline-3 outline-red-700' : 'outline-3 outline-slate-800') : '',
+            ].join(' ')}
+          >
+            {i}
+          </div>
+        ))}
+      </div>
+
+      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+
+      <Stats
+        items={[
+          ['éléments insérés', words.length],
+          ['bits à 1', `${nf((ones / m) * 100)} %`],
+          ['p théorique (1−e^(−kn/m))^k', pct(theory, 1)],
+          ['faux positifs observés', `${tests.fp} / ${tests.total}`],
+        ]}
+      />
+      {fixed && m === m0 && k === k0 && (
+        <p className="mb-2 text-xs text-slate-500">
+          Positions fixées pour reproduire l'exemple de la diapo : {Object.entries(fixed).map(([w, p]) => `${w} → ${p.join(', ')}`).join(' · ')}. Les autres mots sont hachés.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1">
+        {words.map((w) => (
+          <span key={w} className="rounded-full border border-gray-200 bg-slate-50 px-2 text-sm">{w}</span>
+        ))}
+      </div>
+    </Sim>
+  )
+}

@@ -1,0 +1,39 @@
+/* Les styles de reveal.js et de la présentation vont dans la couche components : les classes Tailwind les surchargent. */
+@layer theme, base, components, utilities;
+@import '@fontsource/fira-sans/300.css';
+@import '@fontsource/fira-sans/400.css';
+@import '@fontsource/fira-sans/500.css';
+@import '@fontsource/fira-mono/400.css';
+@import 'reveal.js/reveal.css' layer(components);
+@import './components/deck.css' layer(components);
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+
+@source './';
+
+@theme {
+  --font-sans: 'Fira Sans', sans-serif;
+  --font-mono: 'Fira Mono', ui-monospace, monospace;
+  /* une couleur par structure */
+  --color-bloom: #0891b2;
+  --color-cuckoo: #0d9488;
+  --color-hll: #7c3aed;
+  --color-cms: #d97706;
+  --color-exact: #ea580c;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 1rem;
+}
+
+body {
+  @apply bg-slate-50;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

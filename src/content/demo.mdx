@@ -1,0 +1,984 @@
+import { Python, RedisConsole, RedisStatus } from '../components/code'
+import { Deck } from '../components/Deck'
+import { Matching, MultipleChoice } from '../components/exercises'
+import { Vote } from '../components/Vote'
+import { BloomCalculator } from '../demos/BloomCalculator'
+import { BloomFilter } from '../demos/BloomFilter'
+import { CmsCalculator } from '../demos/CmsCalculator'
+import { CountMinSketch } from '../demos/CountMinSketch'
+import { CuckooFilter } from '../demos/CuckooFilter'
+import { HashExplorer } from '../demos/HashExplorer'
+import { HllPrecision } from '../demos/HllPrecision'
+import { HyperLogLog } from '../demos/HyperLogLog'
+import { LiveBench } from '../demos/LiveBench'
+import { BloomFpChart, HllErrorChart, MeasureSource, MemoryBars, ResultsTable } from '../demos/Measures'
+import { hllCurve, last, maxBpe, meta, minBpe, rows } from '../data/measures'
+import { bytes, nf, pct, short } from '../lib/format'
+
+# Structures de données probabilistes
+
+Sacrifier une infime précision pour gagner des gigaoctets de mémoire : Bloom, Cuckoo, HyperLogLog et Count-Min Sketch, avec une démonstration Redis mesurée.
+Toute la présentation (30 minutes) se fait depuis cette page.
+
+:::info[Présenter]
+Cliquez sur la présentation, puis : **Espace** ou **→** pour avancer, **←** pour reculer, **F** pour le plein écran,
+**S** pour la vue présentateur (notes, minuteur, diapo suivante), **Échap** pour la vue d'ensemble.
+Les zones de code s'exécutent pour de vrai : Python dans le navigateur, et les commandes Redis sur le conteneur `redis-proba`.
+:::
+
+<RedisStatus />
+
+:::::deck
+
+<Deck.Title title="Sacrifier une infime précision pour gagner des gigaoctets de mémoire" subtitle="Structures de données probabilistes" institute="Module NoSQL" date="Décembre 2026">
+
+<div className="mt-10 rounded-2xl border-2 border-(--m-accent) bg-white px-10 py-6 text-[40px]">
+  Vous devez compter <Deck.Alert>100 millions</Deck.Alert> d'utilisateurs uniques.
+  Combien de RAM êtes-vous prêts à dépenser pour simplement les compter ?
+</div>
+
+<Deck.Notes>
+
+**[0:00 → 1:00 · 1 min]** Objectif : accrocher avec une question concrète, sans rien expliquer encore.
+
+« Bonjour à toutes et à tous. Je commence par une question, et je veux une réponse chiffrée : vous devez compter 100 millions d'utilisateurs uniques (visiteurs d'un site, adresses IP, sessions). Pas les stocker pour les afficher : juste savoir combien il y en a. Combien de RAM êtes-vous prêts à payer pour ça ? 1 Go ? 10 Go ? »
+
+Laisser 5 secondes de silence. Prendre 2 ou 3 chiffres lancés par la salle et les noter : on les réutilise à la diapo du pari mémoire.
+
+Transition : « Pour répondre, regardons ce que coûte la solution la plus naturelle : tout stocker. »
+
+</Deck.Notes>
+</Deck.Title>
+
+# Le problème
+
+## Pour compter exactement, il faut tout retenir
+
+::::columns
+:::column
+**Flux d'événements** → **SET Redis** → **mémoire en O(n)**
+
+```
+user:4815
+user:1623
+user:4815   ← doublon
+… 100 M identifiants
+```
+
+Pour savoir que `user:4815` est un doublon, il faut se souvenir de `user:4815`. Donc de **tous** les identifiants vus.
+:::
+:::column
+<RedisConsole title="Essayez : le SET élimine les doublons">
+
+```redis
+DEL visiteurs
+SADD visiteurs alice bob alice
+SCARD visiteurs
+MEMORY USAGE visiteurs SAMPLES 0
+```
+
+</RedisConsole>
+:::
+::::
+
+. . .
+
+| Pour 100 M identifiants de 16 caractères | Mémoire | Source |
+| --- | --- | --- |
+| Données brutes seules | ≈ 1,6 Go | 100 M × 16 octets |
+| HashSet Java / set Python | ≈ 8 à 12 Go | ordre de grandeur, selon le langage |
+| SET Redis | **? Go** | on le mesure en partie 4 |
+| HyperLogLog | **12 Ko** | taille fixe, quel que soit n |
+
+:::notes
+**[1:00 → 2:00 · 1 min]** Objectif : montrer que le coût d'une réponse exacte est proportionnel à n.
+
+« La solution naturelle : chaque événement arrive, on fait SADD dans un SET Redis, et SCARD nous donne la réponse exacte. Les doublons sont éliminés automatiquement. Parfait… sauf que pour savoir si user:4815 est un doublon, il faut se souvenir de user:4815. Donc de TOUS les identifiants vus. La mémoire est en O(n). »
+
+Lancer la console (Ctrl+Entrée) : SCARD répond 2, MEMORY USAGE quelques dizaines d'octets (petit SET encodé « listpack »).
+
+Clic : le tableau. Données brutes 1,6 Go : le plancher absolu. Un HashSet ou un set Python ajoute objets, pointeurs, table à moitié vide : 80 à 120 octets par élément. Redis : je ne donne pas le chiffre, on va le mesurer. HyperLogLog : 12 Ko, pas Mo.
+
+Piège : ne pas présenter 8 à 12 Go comme une mesure. Les seules mesures sont celles de la partie 4 (et la zone Python de la diapo suivante, si vous la lancez).
+
+Transition : « Alors, vous, vous feriez comment ? »
+:::
+
+## Ce que coûte vraiment un set Python
+
+<Python title="Mesuré maintenant, dans ce navigateur">
+
+```python
+import sys
+
+n = 200_000
+s = {f"user:{i:016x}" for i in range(n)}
+
+table = sys.getsizeof(s)                   # la table de hachage du set
+chaines = sum(sys.getsizeof(x) for x in s)  # les objets chaîne eux-mêmes
+
+print(f"set de {n:,} identifiants de 21 caractères")
+print(f"table   : {table / n:5.1f} octets par élément")
+print(f"chaînes : {chaines / n:5.1f} octets par élément")
+total = (table + chaines) / n
+print(f"total   : {total:5.1f} octets par élément")
+print(f"→ pour 100 M : ≈ {total * 1e8 / 1e9:.1f} Go (extrapolation linéaire)")
+```
+
+</Python>
+
+<p className="small">Python tourne ici en WebAssembly 32 bits (Pyodide) : sur un CPython 64 bits, pointeurs et en-têtes sont plus gros, et le total aussi.</p>
+
+:::notes
+Diapo optionnelle (30 s) : elle transforme l'ordre de grandeur « 8 à 12 Go » en mesure. Lancer la zone : le premier lancement charge Python (quelques secondes), les suivants sont immédiats.
+
+Lire le total par élément : 21 caractères de données, mais plusieurs fois plus en mémoire (en-tête d'objet, hachage mis en cache, table à moitié vide). Préciser que Pyodide est en 32 bits, donc en dessous d'un CPython 64 bits.
+:::
+
+## Si vous deviez concevoir ce système…
+
+<Vote
+  id="debut"
+  choices={{
+    A: 'Stocker tous les identifiants (SET / HashSet exact)',
+    B: 'Stocker uniquement les empreintes (hash de 32 ou 64 bits)',
+    C: 'Utiliser une structure probabiliste (estimation à erreur contrôlée)',
+    D: 'Ne compter que les événements récents (fenêtre glissante)',
+  }}
+/>
+
+<p className="small">Exactitude, mémoire, vitesse : à grande échelle, on ne maximise pas les trois à la fois.</p>
+
+:::notes
+**[2:00 → 3:00 · 1 min] Interaction n°1 : sondage introductif (45 s).**
+
+« Si vous deviez concevoir ce système, quelle solution choisiriez-vous ? A, B, C ou D ? » Vote à main levée : reporter le nombre de mains avec les boutons +. Les comptes sont gardés et réaffichés à la conclusion.
+
+Ne pas donner la réponse : « Gardez votre choix en tête, on y reviendra à la fin. »
+
+Pour vous seulement :
+- A est exact mais coûte des Go (mesuré en partie 4).
+- B : 64 bits = 8 octets × 100 M = 800 Mo, collisions rarissimes ; 32 bits = 400 Mo mais ≈ 1,2 million de collisions → on sous-compte. B est déjà une structure probabiliste qui s'ignore.
+- C : 12 Ko avec ≈ 0,8 % d'erreur-type (HyperLogLog).
+- D change la question.
+
+Transition : « Pour comprendre C, il nous faut un seul outil : la fonction de hachage. »
+:::
+
+# Fondamentaux
+
+## Tout commence par une fonction de hachage
+
+<HashExplorer />
+
+:::incremental
+- **Déterministe** : même entrée, même empreinte. Indispensable pour retrouver un élément.
+- **Uniforme** : chaque bit vaut 0 ou 1 avec probabilité ½, comme un pile ou face.
+- **Rapide** : non cryptographique (MurmurHash, xxHash), des milliards de hachages par seconde.
+:::
+
+:::notes
+**[3:00 → 4:15 · 1 min 15]** Objectif : installer l'unique brique commune aux quatre structures.
+
+Taper un identifiant dans la zone : l'empreinte change de moitié quand on change un seul caractère (uniformité, effet avalanche).
+
+Clics : les trois propriétés. Redis utilise MurmurHash64A pour HyperLogLog. TOUTES les garanties de la présentation reposent sur l'hypothèse d'uniformité.
+
+Transition : « Deux éléments différents peuvent avoir la même empreinte. »
+:::
+
+## Collisions : inévitables, mais calculables
+
+Paradoxe des anniversaires : 50 % de chances d'une collision après ≈ 1,18 × √(2<sup>b</sup>) éléments.
+**32 bits : ≈ 77 000 éléments. 64 bits : ≈ 5 milliards.**
+
+<Python title="Combien de collisions avec des empreintes de 32 bits ?">
+
+```python
+import hashlib
+
+def h32(s):
+    return int.from_bytes(hashlib.blake2b(s.encode(), digest_size=4).digest(), "big")
+
+n = 100_000
+vus, collisions = set(), 0
+for i in range(n):
+    h = h32(f"user:{i}")
+    if h in vus:
+        collisions += 1
+    vus.add(h)
+
+print(f"{n:,} identifiants, empreintes de 32 bits : {collisions} collision(s)")
+print(f"attendu ≈ n² / 2^33 = {n * n / 2**33:.2f}")
+```
+
+</Python>
+
+:::notes
+« Deux éléments différents peuvent avoir la même empreinte : c'est une collision. Avec 32 bits, 50 % de chances d'en avoir une dès 77 000 éléments ; avec 64 bits, 5 milliards. »
+
+Lancer le code, puis remplacer n par 1_000_000 : environ 116 collisions attendues. C'est pourquoi l'option B du sondage sous-compte en 32 bits.
+
+Notion clé : les structures probabilistes n'éliminent pas les collisions, elles les mettent en équation pour en borner l'effet.
+
+Piège : ne pas dire « une bonne fonction de hachage n'a pas de collisions » (principe des tiroirs).
+:::
+
+## Trois façons de se tromper, et de les mesurer
+
+::::columns
+:::column
+**Test d'appartenance** : « x est-il dans l'ensemble ? »
+
+| | Réponse « oui » | Réponse « non » |
+| --- | --- | --- |
+| x présent | vrai positif | **faux négatif** : impossible (Bloom) |
+| x absent | **faux positif** : taux p | vrai négatif |
+:::
+:::column
+<Deck.Fragment>
+
+**Erreur relative** (combien d'éléments distincts ?) : |n̂ − n| / n. HyperLogLog : ≈ 0,81 % d'erreur-type dans Redis.
+
+**Erreur additive** (combien de fois x ?) : Count-Min Sketch, f ≤ f̂ ≤ f + εN.
+
+</Deck.Fragment>
+:::
+::::
+
+. . .
+
+> Un taux de faux positifs (« 1 % des absents sont déclarés présents ») n'est pas une erreur relative (« le compte est faux de 1 % »).
+
+:::notes
+**[4:15 → 5:45 · 1 min 30]** La diapo qui évite 90 % des contresens.
+
+« Faux positif : l'élément est absent, mais la structure répond oui. C'est l'erreur qu'acceptent Bloom et Cuckoo, avec un taux p qu'on choisit. Faux négatif : présent, mais réponse non. Un Bloom n'en produit JAMAIS. Conséquence : un non est une certitude, un oui est un peut-être. »
+
+Clic : pour le comptage, on mesure l'erreur relative ; pour le CMS, l'erreur est additive (au plus εN, N = taille totale du flux).
+
+Exemples : FP = un antispam qui bloque un e-mail légitime ; FN = un antivirus qui laisse passer un virus connu.
+
+Piège : 0,81 % est une erreur-TYPE, pas une borne. ≈ 68 % des estimations à ±0,81 %, ≈ 95 % à ±1,62 %.
+:::
+
+## Probabiliste ne veut pas dire imprécis
+
+*L'erreur est un paramètre de conception, pas un accident.*
+
+| Structure | On règle… | On obtient… | Hypothèse principale |
+| --- | --- | --- | --- |
+| Bloom Filter | m/n bits par élément, k hachages | p = 1 % avec 9,6 bits/élém. ; 0,1 % avec 14,4 | hachages uniformes, n ≤ capacité |
+| Cuckoo Filter | empreinte f, bucket b | ε ≈ 2b / 2<sup>f</sup> | table non saturée (≈ 95 % max) |
+| HyperLogLog | m = 2<sup>p</sup> registres | erreur-type ≈ 1,04 / √m | hachage uniforme, régime asymptotique |
+| Count-Min Sketch | largeur w, profondeur d | f̂ ≤ f + εN avec probabilité ≥ 1 − δ | incréments positifs uniquement |
+
+Plus de mémoire → moins d'erreur, selon une loi connue à l'avance. **On dimensionne avant de déployer.**
+
+:::notes
+**[5:45 → 7:00 · 1 min 15]** Désamorcer l'objection « probabiliste = pas fiable ».
+
+Parcourir le tableau rapidement : Bloom, diviser p par 10 coûte ≈ 4,8 bits de plus par élément ; Cuckoo, la taille de l'empreinte fixe l'erreur ; HLL, ×4 mémoire → ÷2 erreur ; CMS, deux boutons ε et δ.
+
+Colonne hypothèse : chaque garantie est vraie SOUS des hypothèses. Deux fois plus d'éléments que prévu dans un Bloom → le taux de FP explose.
+
+Transition : « Première question : est-ce que cet élément existe ? »
+:::
+
+# Les quatre structures
+
+## Bloom Filter : « peut-être » ou « certainement pas »
+
+<BloomFilter m={16} k={3} fixed={{ chat: [1, 6, 11], chien: [3, 6, 14], lapin: [1, 3, 14], souris: [3, 8, 11] }} />
+
+:::notes
+**[7:00 → 8:30 · 1 min 30] Interaction n°3 : animation Bloom.**
+
+« Un tableau de m bits à 0 et k fonctions de hachage ; ici m = 16, k = 3. »
+1. « Insérer chat, chien » : chat → 1, 6, 11 ; chien → 3, 6, 14. Le bit 6 est partagé. On ne stocke PAS les mots.
+2. « Tester lapin » → 1, 3, 14 : tous à 1, mais lapin n'a jamais été inséré → faux positif.
+3. « Tester souris » → 3, 8, 11 : le bit 8 vaut 0 → absent, CERTAINEMENT. Demander : « pourquoi souris est-il forcément absent ? »
+
+Puis « +10 mots aléatoires » : le tableau se remplit, la probabilité théorique grimpe.
+
+Pas de suppression : remettre le bit 6 à 0 pour retirer chat ferait disparaître chien.
+:::
+
+## Dimensionner un Bloom Filter
+
+::::columns
+:::column
+<Deck.Formula>p ≈ (1 − e<sup>−kn/m</sup>)<sup>k</sup></Deck.Formula>
+<Deck.Formula>k = (m/n) · ln 2</Deck.Formula>
+<Deck.Formula>m = −n · ln p / (ln 2)<sup>2</sup></Deck.Formula>
+
+<p className="small">Exemple : n = 1 M, p = 1 % → 9 585 059 bits ≈ 1,2 Mo, k = 7, soit 9,6 bits par élément ; SET Redis mesuré pour 1 M : {bytes(rows[2].set)}, ≈ ×{nf(rows[2].set / 1198133)}.</p>
+:::
+:::column
+<BloomCalculator />
+:::
+::::
+
+:::notes
+**[8:30 → 10:00 · 1 min 30]**
+
+- p ≈ (1 − e^(−kn/m))^k : après n insertions, la proportion de bits à 1 vaut 1 − e^(−kn/m) ; un FP, c'est k bits tous à 1.
+- k = (m/n) ln 2 : à l'optimum, la moitié des bits sont à 1.
+- m = −n ln p / (ln 2)² ≈ 1,44 · n · log2(1/p).
+
+Dans le calculateur : n = 1 000 000, p = 1 % → 9 585 059 bits, k = 7. Changer p en 0,1 % : +4,8 bits par élément.
+
+Ce sont des approximations, très précises pour m grand. Si n dépasse la capacité, p augmente fortement (RedisBloom empile alors des sous-filtres, sauf en NONSCALING).
+:::
+
+## Et si le filtre répond « présent » ?
+
+<MultipleChoice
+  choices={{ A: "Je bloque l'IP immédiatement", B: "Je vérifie dans la source exacte avant d'agir", C: "J'ignore la réponse, le filtre peut se tromper" }}
+  answer="B"
+  explanation="« Présent » peut être un faux positif (≈ 1 % des absents). Le filtre ne remplace pas la base : il évite 99 % des accès inutiles. S'il répond « absent », c'est certain."
+>
+  Le filtre répond « présent » pour l'IP 203.0.113.7. Que faites-vous ?
+</MultipleChoice>
+
+<RedisConsole title="Le même filtre dans RedisBloom">
+
+```redis
+DEL bf:ips
+BF.RESERVE bf:ips 0.01 1000000 NONSCALING
+BF.MADD bf:ips 10.0.0.1 10.0.0.2 10.0.0.3
+BF.EXISTS bf:ips 10.0.0.1
+BF.EXISTS bf:ips 192.168.1.1
+BF.INFO bf:ips
+```
+
+</RedisConsole>
+
+:::notes
+**Interaction n°6 (30 s).** « Le filtre répond présent pour une IP. Que faites-vous ? » Réponse attendue : on vérifie dans la source exacte. S'il répond absent : on peut faire confiance.
+
+Si quelqu'un répond « on bloque » : « Et si c'est un faux positif ? Vous bloquez un client légitime. »
+
+Console : BF.EXISTS → 1 (présent… probablement), puis 0 (absent : certain). BF.INFO donne la taille réelle (≈ 1,2 Mo en NONSCALING).
+:::
+
+## Un Bloom Filter en 20 lignes
+
+<Python title="Écrit à la main, puis mesuré">
+
+```python
+import hashlib, math
+
+class Bloom:
+    def __init__(self, n, p):
+        self.m = math.ceil(-n * math.log(p) / math.log(2) ** 2)
+        self.k = round(self.m / n * math.log(2))
+        self.bits = bytearray((self.m + 7) // 8)
+
+    def _positions(self, x):
+        d = hashlib.blake2b(x.encode(), digest_size=16).digest()
+        h1, h2 = int.from_bytes(d[:8], "little"), int.from_bytes(d[8:], "little")
+        return [(h1 + i * h2) % self.m for i in range(self.k)]
+
+    def add(self, x):
+        for p in self._positions(x):
+            self.bits[p >> 3] |= 1 << (p & 7)
+
+    def __contains__(self, x):
+        return all(self.bits[p >> 3] >> (p & 7) & 1 for p in self._positions(x))
+
+n, p = 20_000, 0.01
+bf = Bloom(n, p)
+for i in range(n):
+    bf.add(f"user:{i}")
+
+fn = sum(f"user:{i}" not in bf for i in range(n))
+fp = sum(f"ghost:{i}" in bf for i in range(100_000))
+print(f"m = {bf.m:,} bits ({bf.m / 8 / 1000:.1f} Ko), k = {bf.k}")
+print(f"faux négatifs : {fn} sur {n:,}")
+print(f"faux positifs : {fp} sur 100 000 absents = {fp / 1000:.2f} %  (cible {p:.0%})")
+```
+
+</Python>
+
+:::notes
+Diapo optionnelle si vous avez de l'avance. Le code tient en 20 lignes : un bytearray et le double hachage h1 + i·h2.
+
+Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insérer 2·n éléments dans le même filtre pour voir le taux exploser (≈ 16 % au lieu de 1 %).
+:::
+
+## Cuckoo Filter : des empreintes qui se délogent
+
+::::columns
+:::column
+<CuckooFilter />
+:::
+:::column
+**Avantages**
+- Suppression native (`CF.DEL`)
+- 2 accès mémoire par recherche
+- Plus compact qu'un Bloom si p &lt; 3 %
+
+**Limites**
+- L'insertion peut échouer si la table sature
+- Ne supprimer que ce qui a été inséré
+:::
+::::
+
+<p className="small">Partial-key cuckoo hashing (Fan et al., 2014) : i₂ = i₁ ⊕ h(f), l'autre seau se calcule à partir de l'empreinte seule.</p>
+
+:::notes
+**[10:00 → 11:30 · 1 min 30]**
+
+« Le Bloom ne sait pas supprimer. Le Cuckoo Filter, oui. Il s'inspire du coucou, qui pond dans le nid des autres et en éjecte les occupants. »
+
+Démo : « Insérer » s-42 (empreinte et deux seaux), « +4 sessions » plusieurs fois jusqu'aux déplacements en cascade, puis jusqu'à l'échec. Tester, puis supprimer s-42 et retester : absent.
+
+L'astuce : j = i XOR hash(f), réversible, donc on reloge une empreinte sans connaître l'élément.
+
+Pièges : supprimer un élément jamais inséré peut retirer l'empreinte d'un AUTRE (faux négatif) ; le Cuckoo peut REFUSER une insertion, il faut de la marge.
+:::
+
+## Le Cuckoo Filter dans Redis
+
+<RedisConsole title="Insérer, tester, supprimer">
+
+```redis
+DEL cf:sessions
+CF.RESERVE cf:sessions 1000000
+CF.ADD cf:sessions s-42
+CF.EXISTS cf:sessions s-42
+CF.DEL cf:sessions s-42
+CF.EXISTS cf:sessions s-42
+```
+
+</RedisConsole>
+
+:::notes
+CF.EXISTS → 1, CF.DEL → 1, CF.EXISTS → 0 : la suppression qu'un Bloom ne permet pas.
+
+Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Revenons à notre question : COMBIEN d'éléments distincts ? »
+:::
+
+## HyperLogLog : compter sans stocker
+
+::::columns
+:::column
+Intuition : compter les **zéros en tête** de l'empreinte.
+
+| Événement | Probabilité | ≈ éléments à voir |
+| --- | --- | --- |
+| au moins 1 zéro | 1/2 | 2 |
+| au moins 5 zéros | 1/32 | 32 |
+| au moins 10 zéros | 1/1 024 | 1 024 |
+
+<Deck.Formula>Pr(L ≥ k) = 2<sup>−k</sup></Deck.Formula>
+:::
+:::column
+<MultipleChoice
+  choices={{ A: 'Environ 10', B: 'Environ 100', C: 'Environ 1 000', D: 'Environ 100 000' }}
+  answer="C"
+  explanation="2¹⁰ = 1 024 : un événement de probabilité 1/1 024 trahit environ un millier d'essais. C'est l'intuition de HyperLogLog."
+>
+  Quelqu'un a obtenu 10 « face » d'affilée à pile ou face. Combien de lancers a-t-il probablement faits ?
+</MultipleChoice>
+:::
+::::
+
+. . .
+
+**Problème** : un seul maximum est très instable. Pour n = 2<sup>k</sup>, Pr(L<sub>max</sub> ≥ k) ≈ 63 % : un seul coup de chance fausse tout.
+
+:::notes
+**[11:30 → 12:45 · 1 min 15] Point culminant (1/3). Interaction n°4.**
+
+Poser la question des 10 « face » à la salle, puis valider dans la zone. « Un événement rare révèle un grand nombre d'essais. »
+
+« Chaque identifiant est haché. Une empreinte uniforme, c'est une suite de pile ou face. On regarde le nombre de zéros AVANT le premier 1. » Les doublons ne changent rien : même identifiant, même empreinte.
+
+Clic : « Un seul maximum, c'est un seul tirage chanceux. Il faut beaucoup de petites expériences et les moyenner. »
+:::
+
+## Des milliers de registres, une moyenne harmonique
+
+::::columns
+:::column
+<HyperLogLog b={4} />
+:::
+:::column
+Les **p premiers bits** choisissent le registre j ; le reste donne le rang ρ = 1 + zéros. M<sub>j</sub> ← max(M<sub>j</sub>, ρ).
+
+<Deck.Formula>n̂ = α<sub>m</sub> · m<sup>2</sup> / Σ 2<sup>−M<sub>j</sub></sup></Deck.Formula>
+
+<Deck.Fragment>
+
+Moyenner les inverses 2<sup>−M<sub>j</sub></sup> écrase l'influence d'un registre chanceux.
+
+<p className="small">Exemple, 8 registres M = (2,3,2,4,3,5,2,4) : Σ = 1,15625 ; m·H = 55,35 ; α₈ ≈ 0,635 → n̂ ≈ 35.</p>
+
+</Deck.Fragment>
+:::
+::::
+
+:::notes
+**[12:45 → 14:15 · 1 min 30] Point culminant (2/3).**
+
+Démo à 16 registres comme sur le papier : « +1 » plusieurs fois (montrer l'empreinte : bits d'index en violet, zéros surlignés), puis « +10 000 » et « +100 000 » : l'estimation suit. « Réinsérer les mêmes » : rien ne bouge (doublons). Monter b à 8 (256 registres) : l'erreur baisse.
+
+Clic : la moyenne harmonique. « Passer de 5 à 6 double l'estimation ; un registre chanceux contribue 2^(−Mj), presque zéro. » α_m corrige le biais (Flajolet et al., 2007).
+
+Exemple : 8 registres, c'est pour illustrer le calcul (erreur ≈ 37 %, pas un réglage réaliste).
+:::
+
+## 12 Ko pour compter des milliards d'éléments
+
+::::columns
+:::column
+<Deck.Formula>erreur-type ≈ 1,04 / √m</Deck.Formula>
+
+<HllPrecision />
+:::
+:::column
+<RedisConsole title="PFADD, PFCOUNT, PFMERGE">
+
+```redis
+DEL hll:lundi hll:mardi hll:semaine
+PFADD hll:lundi alice bob carol
+PFADD hll:mardi bob dave
+PFMERGE hll:semaine hll:lundi hll:mardi
+PFCOUNT hll:semaine
+PFCOUNT hll:lundi hll:mardi
+```
+
+</RedisConsole>
+:::
+::::
+
+:::notes
+**[14:15 → 15:30 · 1 min 15] Point culminant (3/3).**
+
+« Redis a choisi p = 14 : 16 384 registres de 6 bits = 12 288 octets, plus 16 octets d'en-tête : 12 304 octets. Erreur-type 1,04/128 ≈ 0,81 %. Ces 12 Ko ne grossissent pas, 1 000 ou 1 milliard d'éléments. » Mettre p = 14 dans la zone.
+
+Console : PFCOUNT hll:semaine → 4 visiteurs, pas 5 : l'union, pas la somme. C'est PFMERGE (max registre par registre) qui permet jour → semaine sans double comptage.
+
+Corrections : petites cardinalités, Redis utilise la représentation « sparse » (plus petite que 12 Ko) et un estimateur amélioré (Ertl).
+
+Pièges : 0,81 % n'est pas une erreur maximale ; MEMORY USAGE donne ≈ 14 Ko et non 12 Ko (clé + allocateur).
+:::
+
+## HyperLogLog en Python
+
+<Python title="16 lignes, 1 024 registres">
+
+```python
+import hashlib, math
+
+p = 10
+m = 1 << p
+M = [0] * m
+
+def h64(s):
+    return int.from_bytes(hashlib.blake2b(s.encode(), digest_size=8).digest(), "big")
+
+n = 100_000
+for i in range(n):
+    x = h64(f"user:{i}")
+    j = x >> (64 - p)                    # les p premiers bits : le registre
+    w = x & ((1 << (64 - p)) - 1)        # le reste
+    rho = (64 - p) - w.bit_length() + 1  # 1 + nombre de zéros en tête
+    M[j] = max(M[j], rho)
+
+alpha = 0.7213 / (1 + 1.079 / m)
+E = alpha * m * m / sum(2.0 ** -r for r in M)
+V = M.count(0)
+if E <= 2.5 * m and V:
+    E = m * math.log(m / V)              # petites cardinalités : linear counting
+
+print(f"réel {n:,} → estimé {E:,.0f}, erreur {abs(E - n) / n:.2%}")
+print(f"erreur-type théorique : {1.04 / math.sqrt(m):.2%}")
+print(f"mémoire : {m} registres × 6 bits = {m * 6 // 8} octets")
+```
+
+</Python>
+
+:::notes
+Diapo optionnelle. Changer p (14 comme Redis) et n pour voir l'erreur rester de l'ordre de 1,04/√m.
+:::
+
+## Count-Min Sketch : la fréquence dans un flux
+
+::::columns
+:::column
+<CountMinSketch d={4} w={12} />
+:::
+:::column
+<Deck.Formula>f ≤ f̂ ≤ f + εN</Deck.Formula>
+<p className="small">avec probabilité ≥ 1 − δ (incréments positifs)</p>
+<Deck.Formula>w = ⌈e / ε⌉ &nbsp; d = ⌈ln(1/δ)⌉</Deck.Formula>
+
+<Deck.Fragment>
+
+**Top 10 des IP sur N = 10⁹ requêtes** : ε = 10⁻⁴, δ = 1 % → w = 27 183, d = 5, ≈ 544 Ko ; erreur ≤ 100 000 requêtes par IP. Le CMS ne retient pas les IP : il faut une structure Top-K.
+
+</Deck.Fragment>
+:::
+::::
+
+:::notes
+**[15:30 → 17:00 · 1 min 30]**
+
+« HyperLogLog compte les éléments DISTINCTS. Souvent on veut savoir COMBIEN DE FOIS chaque élément apparaît. Une HashMap de compteurs coûte O(distincts) ; le CMS a une taille fixe. »
+
+Démo : « Ajouter le flux », puis « Estimer » chat (exact) puis un mot rare comme rat : on voit parfois une surestimation due aux collisions. Le minimum est la case la moins polluée.
+
+Clic : l'exemple des IP. Pièges : ε est relatif à N, pas à f(x) (le CMS est fait pour les éléments fréquents) ; pas de décrémentation ; RedisBloom dimensionne avec w = ⌈2/ε⌉ et d = ⌈log2(1/δ)⌉ (diapo suivante).
+:::
+
+## Count-Min Sketch et Top-K dans Redis
+
+::::columns
+:::column
+<CmsCalculator />
+:::
+:::column
+<RedisConsole title="CMS.* et TOPK.*">
+
+```redis
+DEL cms:ip topk:url
+CMS.INITBYPROB cms:ip 0.001 0.01
+CMS.INCRBY cms:ip 10.0.0.1 120 10.0.0.2 3 10.0.0.3 45
+CMS.QUERY cms:ip 10.0.0.1 10.0.0.9
+CMS.INFO cms:ip
+TOPK.RESERVE topk:url 3
+TOPK.ADD topk:url /a /b /a /c /a /b /d
+TOPK.LIST topk:url WITHCOUNT
+```
+
+</RedisConsole>
+:::
+::::
+
+:::notes
+CMS.INFO montre width 2000 et depth 7 pour ε = 0,001 et δ = 0,01 : RedisBloom utilise 2/ε et log2(1/δ), pas e/ε et ln(1/δ). Même principe, constantes différentes (le calculateur montre les deux).
+
+TOPK.LIST garde les candidats : /a, /b en tête.
+
+Transition : « Assez de théorie. Est-ce que ça marche vraiment ? Passons au banc d'essai Redis. »
+:::
+
+# Démonstration Redis
+
+## Banc d'essai : même jeu de données, trois structures
+
+::::columns
+:::column
+```bash
+docker run -d --name redis-proba \
+  -p 6390:6379 redis/redis-stack-server
+pip install redis matplotlib
+python benchmark.py --seed 42
+python plot_results.py
+```
+
+- {rows.length} tailles : {rows.map((r) => short(r.n)).join(', ')} identifiants uniques, graine 42
+- Bloom : p = 1 %, capacité = n, {nf(meta.queries)} identifiants absents interrogés
+- `MEMORY USAGE … SAMPLES 0` : clé + valeur + allocateur, sans la fragmentation
+:::
+:::column
+<LiveBench />
+:::
+::::
+
+:::notes
+**[17:00 → 18:30 · 1 min 30]** Rendre l'expérience crédible et reproductible.
+
+« Tout ce qui suit est mesuré, pas simulé. Redis Stack inclut RedisBloom (Bloom, Cuckoo, CMS, Top-K) ; HyperLogLog est natif. Les trois structures reçoivent EXACTEMENT les mêmes identifiants. »
+
+Démo live : choisir 100 k (2 à 3 s) ou 1 M (≈ 10 s) et lancer : les barres sont en échelle linéaire, celle du HLL est presque invisible. Ces chiffres sont mesurés maintenant ; ceux des diapos suivantes viennent du banc d'essai complet (jusqu'à 5 M).
+
+Limites : SAMPLES 0 obligatoire (sinon 5 éléments échantillonnés) ; les temps incluent le réseau.
+
+Transition : « Avant de montrer les chiffres complets : un pari. »
+:::
+
+## Pari : combien d'octets par identifiant dans un SET ?
+
+<Vote id="pari" choices={{ A: '16 octets', B: '32 octets', C: '64 octets', D: '128 octets' }} answer={<p>Mesuré : de {nf(minBpe, 1)} à {nf(maxBpe, 1)} octets par élément. En-tête SDS, entrée de dictionnaire, table de hachage en puissance de 2, arrondi de l'allocateur.</p>} />
+
+<p className="small">identifiant = 21 caractères (« user: » + 16 hex)</p>
+
+:::notes
+**[18:30 → 20:30 · 2 min] Interactions n°2 et n°5 (45 s de vote).**
+
+« Un identifiant fait 21 caractères. Dans un SET Redis, combien d'octets coûte-t-il au total ? 16, 32, 64 ou 128 ? » Reporter les mains, puis « Afficher la réponse ».
+
+Pourquoi 3 fois la donnée : SDS, entrée de dictionnaire, table de hachage (en partie vide), arrondi jemalloc. « Ceux qui ont voté A : c'est le piège classique, on oublie l'overhead. »
+:::
+
+## La révélation : mémoire mesurée
+
+::::columns
+:::column
+**{nf(last.bpe, 1)} octets / élément**
+
+{short(last.n)} identifiants → {bytes(last.set)} (`MEMORY USAGE`)
+
+Extrapolation à 100 M : SET ≈ **{nf((last.bpe * 1e8) / 1e9, 1)} Go** contre HLL = **12 Ko**
+
+<p className="small">extrapolation linéaire, pas une mesure ; selon n, 5,6 à 6,8 Go</p>
+:::
+:::column
+<MemoryBars />
+:::
+::::
+
+:::notes
+Révélation : {nf(last.bpe, 1)} octets par élément mesurés sur {short(last.n)} identifiants. Cliquer sur les tailles dans le graphique (échelle log) : SET et Bloom croissent avec n, HLL reste plat.
+
+L'extrapolation à 100 M est linéaire : on a mesuré {nf(rows[2].bpe, 1)} o/élément à 1 M et {nf(last.bpe, 1)} à 5 M (table de hachage en puissance de 2).
+
+Comparaison honnête : le Bloom ne répond pas à la même question que le SET, et seul le SET permet de relire les identifiants. MEMORY USAGE du HLL = {nf(last.hll)} octets (clé + allocateur), STRLEN = 12 304.
+:::
+
+## La précision promise est-elle tenue ?
+
+::::columns
+:::column
+**HyperLogLog** : erreur relative mesurée ({hllCurve.length} points)
+
+<HllErrorChart />
+
+<p className="small">{short(last.n)} → estimation {nf(last.hllEst)} (erreur {nf(last.hllErr, 2)} %). Bande : ±0,81 % théorique.</p>
+:::
+:::column
+**Bloom** : faux positifs observés
+
+<BloomFpChart />
+
+<p className="small">Faux négatifs : {rows.reduce((s, r) => s + r.bfFn, 0)} sur toutes les tailles.</p>
+:::
+::::
+
+:::notes
+**[20:30 → 22:30 · 2 min]** Confronter théorie et mesures, en distinguant les deux.
+
+HLL : la courbe violette est MESURÉE, la bande ±0,81 % est THÉORIQUE. Les points ne sont pas indépendants (même HLL qui se remplit) : pas de test statistique rigoureux sans répéter avec plusieurs graines.
+
+Bloom : observé proche de 1 % ; l'écart-type attendu avec 1 M de requêtes est ≈ 0,01 point. 0 faux négatif : exactement ce que la théorie prédit.
+
+Question optionnelle : 2 M d'éléments dans un filtre prévu pour 1 M → p ≈ 16 % au lieu de 1 % (NONSCALING).
+:::
+
+## Trois structures, trois questions différentes
+
+| Critère | Redis SET | HyperLogLog | Bloom Filter |
+| --- | --- | --- | --- |
+| Objectif | stockage exact | comptage distinct | test d'appartenance |
+| Mémoire mesurée ({short(last.n)}) | **{bytes(last.set)}** | **{bytes(last.hll)}** | **{bytes(last.bf)}** |
+| Insertion mesurée | {nf(last.tSet, 1)} s | {nf(last.tHll, 1)} s | {nf(last.tBf, 1)} s |
+| Précision mesurée | exacte | erreur {nf(last.hllErr, 2)} % | FP {pct(last.bfFp)} |
+| Faux négatifs | non | sans objet | non, sous hypothèses |
+| Suppression | oui | non | non (→ Cuckoo) |
+| Relire les éléments | oui | non | non |
+
+<p className="small">Redis {meta.redis_version}, Docker local, graine {meta.seed}, {meta.date.slice(0, 10)}. Temps = pipeline par lots de 1 000, réseau local inclus.</p>
+
+:::notes
+**[22:30 → 24:00 · 1 min 30]**
+
+Les temps d'insertion sont du même ordre : le coût est dominé par le réseau. Le gain est en MÉMOIRE.
+
+La dernière ligne est souvent oubliée : SEUL le SET permet de relire les identifiants. « Envoyer un e-mail à chaque visiteur » : aucune structure probabiliste ne vous aidera.
+
+Bonus Cuckoo mesuré : {bytes(last.cf)} à {short(last.n)}, FP {pct(last.cfFp)} (empreintes de 8 bits : pas réglé à 1 % comme le Bloom).
+:::
+
+## Le détail des mesures
+
+<ResultsTable />
+
+:::notes
+Tableau de réserve, pour les questions. Toutes les lignes viennent de results.json.
+:::
+
+# Applications
+
+## Bases de données : éviter les lectures disque inutiles
+
+**GET clé** → **Bloom de chaque SSTable** → « absent » : on saute ce fichier ; « peut-être » : **lecture disque**
+
+. . .
+
+::::columns
+:::column
+**RocksDB** (documenté)
+
+Filtre (Bloom ou Ribbon) par fichier SST, via `filter_policy`, ex. ≈ 10 bits/clé ≈ 1 % de FP.
+:::
+:::column
+**Apache Cassandra** (documenté)
+
+Un Bloom par SSTable, `bloom_filter_fp_chance` (défaut 0,01 ; 0,1 avec LeveledCompaction), hors tas.
+:::
+::::
+
+<p className="small">Une lecture disque coûte des dizaines de µs à des ms ; un test de Bloom en mémoire, quelques dizaines de ns (ordres de grandeur).</p>
+
+:::notes
+**[24:00 → 25:30 · 1 min 30]**
+
+« Les bases LSM (RocksDB, Cassandra, HBase, LevelDB) écrivent dans de nombreux fichiers triés immuables, les SSTables. Chaque SSTable a son Bloom en mémoire. Absent, certain : on saute le fichier. Peut-être : on lit, et dans 1 % des cas pour rien. » C'est exactement la réponse à la question de l'IP.
+
+Piège : ne pas citer d'usage sans source.
+:::
+
+## Plateformes et cybersécurité : quelle structure ?
+
+| Cas d'usage | Structure | Pourquoi | Statut |
+| --- | --- | --- | --- |
+| Visiteurs uniques par jour / semaine | HyperLogLog | 12 Ko ; PFMERGE = union | documenté (Redis) |
+| COUNT(DISTINCT) approché en SQL | HyperLogLog++ | BigQuery, Spark approx_count_distinct | documenté |
+| Fréquences dans un flux de logs | Count-Min Sketch | Spark countMinSketch, RedisBloom CMS | documenté |
+| Top-K URL tendance | CMS + Top-K | RedisBloom TOPK (HeavyKeeper) | documenté |
+| Heavy hitters réseau (DDoS) | Count-Min Sketch | IP > φN requêtes, mémoire bornée | illustratif |
+| Scan de ports par IP | HyperLogLog | ports distincts par IP source | illustratif |
+| Liste d'IP / URL malveillantes | Bloom Filter | « non » certain ; « peut-être » → vérifier | illustratif |
+| Jetons révoqués qui expirent | Cuckoo Filter | il faut supprimer | illustratif |
+
+<p className="small">documenté = décrit dans la documentation officielle ; illustratif = architecture plausible, à valider dans chaque contexte.</p>
+
+:::notes
+**[25:30 → 27:00 · 1 min 30]** Séparer le documenté de l'illustratif.
+
+Documentés : Redis (HLL pour visiteurs uniques), BigQuery APPROX_COUNT_DISTINCT (HLL++), Spark approx_count_distinct et countMinSketch, RedisBloom CMS et TOPK.
+
+Illustratifs : heavy hitters, scan de ports (cardinalité → HLL par IP), liste noire (Bloom en frontal), jetons révoqués (Cuckoo).
+
+Piège : ne jamais affirmer « Netflix utilise X » sans source.
+
+Si vous êtes en retard : citer seulement deux lignes.
+:::
+
+# Décision
+
+## Quel besoin, quelle structure ?
+
+::::columns
+:::column
+| Besoin | Structure |
+| --- | --- |
+| Tester l'appartenance | Bloom Filter |
+| … avec suppression | Cuckoo Filter |
+| Compter les distincts | HyperLogLog |
+| Compter les occurrences | Count-Min Sketch |
+| Conserver les éléments | HashSet / SET |
+:::
+:::column
+<Matching
+  options={['Bloom', 'HyperLogLog + PFMERGE', 'Cuckoo Filter', 'Count-Min Sketch + Top-K']}
+  items={[
+    { text: '« Ce pseudo est déjà pris » en temps réel', answer: 'Bloom' },
+    { text: 'Visiteurs uniques par jour ET par semaine', answer: 'HyperLogLog + PFMERGE' },
+    { text: 'Jetons de session révoqués qui expirent', answer: 'Cuckoo Filter' },
+    { text: 'Les 10 URL les plus demandées', answer: 'Count-Min Sketch + Top-K' },
+  ]}
+  explanation="Bloom puis vérification en base ; HLL et PFMERGE pour l'union ; Cuckoo pour la suppression ; CMS + Top-K pour les fréquences."
+>
+  Mini-défi : 4 scénarios, 30 secondes.
+</Matching>
+:::
+::::
+
+:::notes
+**[27:00 → 28:15 · 1 min 15] Interaction n°7 : mini-défi.**
+
+Lire chaque scénario, laisser la salle crier la structure, la sélectionner, puis Soumettre.
+
+1. Pseudo → Bloom ; « peut-être » → vérification en base ; « non » → libre sans requête.
+2. Jour et semaine → un HLL par jour, PFMERGE des 7 jours. Additionner les compteurs compterait deux fois un visiteur venu lundi et mardi.
+3. Jetons révoqués → Cuckoo (suppression). Reconstruire un Bloom périodiquement est une alternative acceptable.
+4. Top 10 → CMS + Top-K : le CMS seul ne retient pas les URL.
+
+Si une réponse est fausse : « quelle question cette structure sait-elle poser ? »
+:::
+
+## Retour aux 100 millions d'identifiants
+
+> À grande échelle, stocker moins d'informations peut permettre de prendre de meilleures décisions. Il ne s'agit pas de renoncer à la précision, mais de comprendre quelle précision est réellement nécessaire.
+
+**≈ {nf((last.bpe * 1e8) / 1e9, 1)} Go** SET exact (extrapolé) · **12 Ko** HyperLogLog · **≈ 120 Mo** Bloom 1 % (théorique)
+
+<Vote
+  id="fin"
+  compare="debut"
+  choices={{ A: 'Tout stocker', B: 'Empreintes', C: 'Structure probabiliste', D: 'Récents seulement' }}
+  answer={<p>C pour compter (12 Ko). A si l'on doit relire les identifiants ; B est déjà probabiliste (collisions) et coûte 400 à 800 Mo ; D répond à une autre question, combinable avec C.</p>}
+/>
+
+:::notes
+**[28:15 → 29:15 · 1 min]** Lire la citation lentement.
+
+« Réponse exacte : ≈ {nf((last.bpe * 1e8) / 1e9, 1)} Go dans un SET Redis, extrapolé de nos mesures. Réponse probabiliste : 12 Ko, moins de 1 % d'erreur-type. »
+
+Re-sondage : reporter les mains ; la barre grise rappelle le vote du début. Puis « Afficher la réponse ».
+
+« Il n'y a pas de bonne structure dans l'absolu. Il y a une bonne question : quelle précision mon besoin exige-t-il vraiment ? »
+:::
+
+## Trois questions pour continuer
+
+1. Dans votre projet, quelle donnée stockez-vous exactement alors qu'une estimation suffirait ?
+2. Quel est le coût réel d'un faux positif dans votre système, et qui le paie ?
+3. Comment distribuer ces structures sur plusieurs serveurs ? (indice : PFMERGE, et l'union de Bloom = OU bit à bit)
+
+<p className="small">Bloom (1970) · Fan et al. (2014) Cuckoo Filter · Flajolet et al. (2007) HyperLogLog · Heule et al. (2013) HLL++ · Ertl (2017) · Cormode et Muthukrishnan (2005) Count-Min Sketch · docs Redis, RedisBloom, RocksDB, Cassandra</p>
+
+:::notes
+**[29:15 → 30:00 · 45 s + questions]**
+
+1. Compteurs de vues, déduplication, tableaux de bord.
+2. Cache : une lecture disque de trop ; antispam : un e-mail perdu ; pare-feu : un client bloqué. Le bon p dépend de ce coût.
+3. Fusionnables : HLL = max registre par registre ; Bloom = OU bit à bit ; CMS = somme case par case. Idéal en Big Data.
+
+Réserve : si vous êtes en avance, refaire la console PFMERGE.
+:::
+
+<Deck.Standout>Merci. Des questions ?</Deck.Standout>
+
+:::::
+
+## Minutage
+
+| Partie | Diapos | Durée |
+| --- | --- | --- |
+| Le problème | accroche, coût exact, sondage | 3 min |
+| Fondamentaux | hachage, erreurs, réglage | 4 min |
+| Les quatre structures | Bloom, Cuckoo, HyperLogLog, Count-Min | 10 min |
+| Démonstration Redis | banc d'essai, pari, mesures | 7 min |
+| Applications | bases de données, plateformes | 3 min |
+| Décision | mini-défi, conclusion, questions | 3 min |
+
+Les diapos « en Python » sont optionnelles : passez-les si vous êtes en retard.
+Si le conteneur Redis n'est pas lancé, les consoles l'indiquent ; tous les chiffres mesurés restent affichés depuis `results.json`.
+
+## Toutes les mesures
+
+:::measure
+<MeasureSource />
+:::
+
+<ResultsTable />
+
+## Reproduire
+
+```bash
+docker run -d --name redis-proba -p 6390:6379 redis/redis-stack-server:latest
+cd demo
+pip install redis matplotlib
+python -X utf8 benchmark.py
+cd ../demo-react
+npm run data    # recopie les nouvelles mesures dans la page
+npm run dev     # http://localhost:3000
+```
+
+Pensez à arrêter le conteneur ensuite : `docker rm -f redis-proba`.
