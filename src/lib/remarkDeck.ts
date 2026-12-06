@@ -5,7 +5,7 @@
  *  - un paragraphe `. . .` fait apparaître la suite au clic suivant ;
  *  - `:::incremental` fait apparaître les points d'une liste un à un ;
  *  - `:::notes` contient les notes du présentateur (touche S) ;
- *  - `:::columns` avec des `:::column` place des blocs côte à côte.
+ *  - `:::columns` avec des `:::column` place des blocs côte à côte (`::::columns{ratio="3:2"}` pour des largeurs inégales).
  */
 import type { Root } from 'mdast'
 
@@ -42,8 +42,11 @@ function block(node: Node): Node[] {
         ? [element(child.ordered ? 'ol' : 'ul', {}, (child.children ?? []).map((item) => element('Deck.Fragment', { as: 'li' }, item.children ?? [])))]
         : block(child),
     )
-  if (isDirective(node, 'columns'))
-    return [element('Deck.Columns', {}, withoutLabel(node).map((c) => (isDirective(c, 'column') ? element('div', {}, withoutLabel(c).flatMap(block)) : c)))]
+  if (isDirective(node, 'columns')) {
+    // ::::columns{ratio="3:2"} : largeurs relatives des colonnes (égales par défaut)
+    const { ratio } = (node.attributes ?? {}) as Record<string, string | undefined>
+    return [element('Deck.Columns', ratio ? { ratio } : {}, withoutLabel(node).map((c) => (isDirective(c, 'column') ? element('div', { className: 'deck-column' }, withoutLabel(c).flatMap(block)) : c)))]
+  }
   return [node]
 }
 

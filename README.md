@@ -35,7 +35,7 @@ Cliquez sur la diapo, puis :
 | S | vue présentateur : notes, minuteur, diapo suivante |
 | Échap | vue d'ensemble |
 
-Le bouton « Notes sous la diapo » affiche les notes du présentateur sous la diapo, sans seconde fenêtre. Une diapo trop chargée est réduite automatiquement pour tenir dans le cadre ; pour l'éviter, raccourcissez-la dans le MDX.
+Le bouton « Notes sous la diapo » affiche les notes du présentateur sous la diapo, sans seconde fenêtre. Dans une diapo, simulateurs, votes et zones de code gardent les proportions de la page (texte de 16 px) et sont agrandis d'un seul facteur, jusqu'à ×2,2 ; ce facteur baisse automatiquement si la diapo déborde ou si une ligne de code serait coupée. Une zone de code seule sur sa diapo affiche le code à gauche et la sortie à droite. Si cela ne suffit pas, toute la diapo est réduite ; pour l'éviter, raccourcissez-la dans le MDX.
 
 ## Écrire les diapos
 
@@ -70,6 +70,8 @@ Colonne droite
 [2:00 → 3:00 · 1 min] Ce que je dis à l'oral.
 :::
 ```
+
+Pour des colonnes de largeurs différentes (par exemple un simulateur à côté d'un texte court) : `::::columns{ratio="3:2"}`.
 
 `---` crée une diapo sans titre. `<Deck.Standout>` crée une diapo de transition sur fond sombre.
 

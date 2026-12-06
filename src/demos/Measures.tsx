@@ -25,7 +25,7 @@ export function MemoryBars() {
   const [sel, setSel] = useState(rows.length - 1)
   const r = rows[sel]
   const lo = Math.log10(5e3)
-  const hi = Math.log10(Math.max(...rows.map((x) => x.set)) * 1.6)
+  const hi = Math.log10(Math.max(...rows.map((x) => x.set)) * 30) // marge à droite pour l'étiquette de la plus longue barre
   return (
     <div data-zoom className="not-prose my-4">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Nombre d'identifiants">
@@ -119,7 +119,7 @@ export function ResultsTable() {
     <div data-zoom className="not-prose my-4 overflow-x-auto">
       <table className="w-full text-sm tabular-nums">
         <thead>
-          <tr>{head.map((h) => <th key={h} className="px-2 py-1 text-right font-medium whitespace-nowrap text-cyan-700">{h}</th>)}</tr>
+          <tr>{head.map((h) => <th key={h} className="px-2 py-1 text-right font-medium whitespace-nowrap text-cyan-700 [.deck-content_&]:text-(--m-light)">{h}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((r) => (
