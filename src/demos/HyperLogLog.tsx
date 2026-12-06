@@ -91,7 +91,7 @@ export function HyperLogLog({ b: b0 = 6 }: { b?: number }) {
         <Button onClick={() => reset()}>Vider</Button>
       </Controls>
       <div className="rounded-lg border border-gray-200 bg-slate-50 px-3 py-2">{hash}</div>
-      <div className="mt-3 flex h-36 items-end gap-px border-b border-gray-200" aria-label="Valeur de chaque registre">
+      <div className="mt-3 flex h-28 items-end gap-px border-b border-gray-200" aria-label="Valeur de chaque registre">
         {Array.from(registers.current, (r, i) => (
           <i key={i} title={String(r)} className="min-h-px flex-1 rounded-t-sm bg-hll transition-all" style={{ height: `${Math.min(r, 20) * 5}%` }} />
         ))}

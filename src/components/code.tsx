@@ -29,7 +29,7 @@ function Editor(props: { value: string; onChange: (v: string) => void; onRun: ()
       value={props.value}
       onChange={(e) => props.onChange(e.target.value)}
       onKeyDown={onKeyDown}
-      rows={Math.min(props.value.split('\n').length + 1, 22)}
+      rows={Math.min(props.value.split('\n').length, 40)}
       className="block w-full resize-y rounded-t-lg bg-slate-900 p-3 font-mono text-[14px] leading-relaxed text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-500"
     />
   )
@@ -45,7 +45,7 @@ function Toolbar(props: { children: ReactNode; label: string; status?: ReactNode
   )
 }
 
-const runClass = 'max-h-8 text-xs cursor-pointer rounded-lg bg-green-800 px-3 py-1 font-bold text-green-100 hover:bg-green-700 disabled:cursor-wait disabled:bg-gray-200 disabled:text-gray-500'
+const runClass = 'min-h-9 text-sm cursor-pointer rounded-lg bg-green-800 px-3 py-1 font-bold text-green-100 hover:bg-green-700 disabled:cursor-wait disabled:bg-gray-200 disabled:text-gray-500'
 const ghostClass = 'min-h-9 cursor-pointer rounded-lg px-3 py-1 text-sm text-gray-500 hover:bg-gray-50'
 
 /* ------------------------------------------------------------------ */
@@ -113,8 +113,10 @@ export function Python({ children, title }: { children: ReactNode; title?: strin
   }
 
   return (
-    <div data-zoom className="not-prose my-4">
+    <div data-zoom className="code-zone not-prose my-4">
       {title && <p className="mb-1 text-sm font-medium text-slate-600">{title}</p>}
+      <div className="code-grid">
+      <div>
       <Editor value={code} onChange={setCode} onRun={run} label="Code Python" />
       <Toolbar label="Python · Pyodide" status={took !== null && state === 'idle' ? `exécuté en ${took.toFixed(2).replace('.', ',')} s` : 'Ctrl+Entrée pour exécuter'}>
         <button type="button" className={runClass} disabled={state !== 'idle'} onClick={run}>
@@ -126,11 +128,18 @@ export function Python({ children, title }: { children: ReactNode; title?: strin
           </button>
         )}
       </Toolbar>
-      {out && (
-        <pre className={`mt-2 max-h-80 overflow-auto rounded-lg border p-3 font-mono text-[14px] whitespace-pre-wrap ${out.error ? 'border-red-200 bg-red-50 text-red-900' : 'border-gray-200 bg-white text-slate-800'}`}>
+      </div>
+      {out ? (
+        <pre className={`code-out mt-2 max-h-80 overflow-auto rounded-lg border p-3 font-mono text-[14px] whitespace-pre-wrap ${out.error ? 'border-red-200 bg-red-50 text-red-900' : 'border-gray-200 bg-white text-slate-800'}`}>
           {out.text}
         </pre>
+      ) : (
+        // dans une diapo seulement : réserve la place de la sortie, rien ne bouge à l'exécution
+        <div className="code-out code-out-empty mt-2 items-center justify-center rounded-lg border border-dashed border-gray-300 p-3 text-sm text-slate-400">
+          {state === 'idle' ? 'La sortie s’affichera ici.' : 'Exécution…'}
+        </div>
       )}
+      </div>
     </div>
   )
 }
@@ -196,8 +205,10 @@ export function RedisConsole({ children, title }: { children?: ReactNode; title?
   }
 
   return (
-    <div data-zoom className="not-prose my-4">
+    <div data-zoom className="code-zone not-prose my-4">
       {title && <p className="mb-1 text-sm font-medium text-slate-600">{title}</p>}
+      <div className="code-grid">
+      <div>
       {initial && <Editor value={script} onChange={setScript} onRun={() => run(script.split('\n'))} label="Commandes Redis" />}
       <Toolbar label="Redis · en direct" status="Ctrl+Entrée pour exécuter">
         {initial && (
@@ -211,7 +222,8 @@ export function RedisConsole({ children, title }: { children?: ReactNode; title?
           </button>
         )}
       </Toolbar>
-      <div className="mt-2 max-h-80 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[14px] text-slate-200">
+      </div>
+      <div className="code-out mt-2 max-h-80 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[14px] text-slate-200">
         {log.map((e, i) => (
           <div key={i} className="mb-1">
             <div className="text-sky-300">redis&gt; {e.command}</div>
@@ -230,6 +242,7 @@ export function RedisConsole({ children, title }: { children?: ReactNode; title?
             className="flex-1 bg-transparent text-slate-100 placeholder:text-slate-600 focus:outline-none"
           />
         </div>
+      </div>
       </div>
     </div>
   )

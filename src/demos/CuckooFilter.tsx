@@ -156,7 +156,7 @@ export function CuckooFilter() {
       <p className="text-xs text-slate-500">Contour plein : seau i₁ ; pointillé : seau i₂ du dernier élément manipulé.</p>
       {msg && <Note tone={msg.tone}>{msg.text}</Note>}
       {log.length > 0 && (
-        <ol className="max-h-40 list-decimal overflow-auto pl-6 text-sm text-slate-500">
+        <ol className="max-h-40 list-decimal overflow-auto pl-6 text-sm text-slate-500 [.reveal_&]:max-h-24">
           {log.map((l, i) => <li key={i}>{l}</li>)}
         </ol>
       )}

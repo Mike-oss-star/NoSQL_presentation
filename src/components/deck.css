@@ -152,6 +152,16 @@
   font-size: 28px;
   opacity: 0.75;
 }
+/* une colonne de ::::columns : ses blocs sont espacés comme ceux de la diapo, en un peu plus serré */
+.deck-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.deck-column > [data-zoom] {
+  margin-block: 0;
+}
 .deck-formula {
   font-family: 'Cambria Math', 'Cambria', serif;
   font-size: 46px;
@@ -161,9 +171,17 @@
   padding: 18px 28px;
   background: #fff;
 }
-/* Les zones interactives sont dessinées à la taille d'une page : on les agrandit dans les diapos. */
+/*
+ * Les zones interactives sont dessinées à la taille d'une page (texte de 16 px).
+ * Dans une diapo, on repart de cette taille (sinon boutons et libellés héritent des 38 px de la diapo
+ * pendant que les petits textes restent à 12-14 px), puis on agrandit le tout d'un seul facteur :
+ * les proportions de la page sont conservées. fitSlide réduit ce facteur si la diapo déborde.
+ */
 .reveal.deck [data-zoom]:not([data-zoom] [data-zoom]) {
-  zoom: var(--deck-zoom, 1.55);
+  zoom: var(--deck-zoom, 2.2);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
 }
 .reveal.deck .fragment.visible:not(.current-fragment) {
   opacity: 1;

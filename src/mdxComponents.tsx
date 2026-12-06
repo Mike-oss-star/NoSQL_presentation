@@ -20,5 +20,5 @@ export const mdxComponents: MDXComponents = {
   ),
   tr: (props) => <tr className="px-2 even:bg-slate-50" {...props} />,
   td: (props) => <td className="px-2" {...props} />,
-  th: (props) => <th className="px-2 text-cyan-700" {...props} />,
+  th: (props) => <th className="px-2 text-cyan-700 [.deck-content_&]:text-(--m-light)" {...props} />,
 }

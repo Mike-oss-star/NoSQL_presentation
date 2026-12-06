@@ -37,3 +37,32 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Hors couche : ces règles propres aux diapos doivent l'emporter sur les classes Tailwind des zones de code. */
+/* Zones de code dans les diapos. */
+.code-out-empty {
+  display: none;
+}
+.reveal.deck .code-out-empty {
+  display: flex;
+}
+.reveal.deck .code-zone textarea {
+  white-space: pre;
+  overflow-x: auto;
+  line-height: 1.45;
+  resize: none;
+}
+/* zone de code sur toute la largeur de la diapo : code à gauche, sortie à droite */
+.reveal.deck .deck-content > .code-zone .code-grid,
+.reveal.deck .deck-content > .fragment > .code-zone .code-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: stretch;
+}
+.reveal.deck .deck-content > .code-zone .code-grid > .code-out,
+.reveal.deck .deck-content > .fragment > .code-zone .code-grid > .code-out {
+  margin-top: 0;
+  max-height: none;
+  min-height: 0;
+}

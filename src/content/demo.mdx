@@ -333,6 +333,8 @@ Ce sont des approximations, très précises pour m grand. Si n dépasse la capac
 
 ## Et si le filtre répond « présent » ?
 
+::::columns
+:::column
 <MultipleChoice
   choices={{ A: "Je bloque l'IP immédiatement", B: "Je vérifie dans la source exacte avant d'agir", C: "J'ignore la réponse, le filtre peut se tromper" }}
   answer="B"
@@ -340,7 +342,8 @@ Ce sont des approximations, très précises pour m grand. Si n dépasse la capac
 >
   Le filtre répond « présent » pour l'IP 203.0.113.7. Que faites-vous ?
 </MultipleChoice>
-
+:::
+:::column
 <RedisConsole title="Le même filtre dans RedisBloom">
 
 ```redis
@@ -353,6 +356,8 @@ BF.INFO bf:ips
 ```
 
 </RedisConsole>
+:::
+::::
 
 :::notes
 **Interaction n°6 (30 s).** « Le filtre répond présent pour une IP. Que faites-vous ? » Réponse attendue : on vérifie dans la source exacte. S'il répond absent : on peut faire confiance.
@@ -409,7 +414,7 @@ Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insér
 
 ## Cuckoo Filter : des empreintes qui se délogent
 
-::::columns
+::::columns{ratio="3:2"}
 :::column
 <CuckooFilter />
 :::
@@ -501,7 +506,7 @@ Clic : « Un seul maximum, c'est un seul tirage chanceux. Il faut beaucoup de pe
 
 ## Des milliers de registres, une moyenne harmonique
 
-::::columns
+::::columns{ratio="2:1"}
 :::column
 <HyperLogLog b={4} />
 :::
@@ -607,7 +612,7 @@ Diapo optionnelle. Changer p (14 comme Redis) et n pour voir l'erreur rester de 
 
 ## Count-Min Sketch : la fréquence dans un flux
 
-::::columns
+::::columns{ratio="3:2"}
 :::column
 <CountMinSketch d={4} w={12} />
 :::
@@ -717,7 +722,7 @@ Pourquoi 3 fois la donnée : SDS, entrée de dictionnaire, table de hachage (en 
 
 ## La révélation : mémoire mesurée
 
-::::columns
+::::columns{ratio="2:3"}
 :::column
 **{nf(last.bpe, 1)} octets / élément**
 
@@ -863,7 +868,7 @@ Si vous êtes en retard : citer seulement deux lignes.
 
 ## Quel besoin, quelle structure ?
 
-::::columns
+::::columns{ratio="2:3"}
 :::column
 | Besoin | Structure |
 | --- | --- |

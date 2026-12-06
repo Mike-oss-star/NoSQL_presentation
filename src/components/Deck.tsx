@@ -124,18 +124,24 @@ function DeckRoot({ children }: { children: ReactNode }) {
  * Les fragments encore cachés comptent : rien ne bouge quand ils apparaissent.
  * Pour éviter la réduction, raccourcir la diapo dans le MDX.
  */
+const MAX_ZOOM = 2.2 // 16 px × 2.2 ≈ 35 px : le texte des zones interactives rejoint celui de la diapo (38 px)
+
 function fitSlide(slide: HTMLElement | undefined) {
   const body = slide?.querySelector<HTMLElement>('.deck-body')
   const content = body?.querySelector<HTMLElement>('.deck-content')
   if (!body || !content) return
   content.style.zoom = ''
   content.style.removeProperty('--deck-zoom')
-  // D'abord on réduit l'agrandissement des zones interactives (1.55 → 1.15 au plus bas)…
+  // D'abord on réduit l'agrandissement des zones interactives (2.2 → 1.2 au plus bas),
+  // tant que la diapo déborde en hauteur ou qu'une ligne de code est coupée en largeur…
+  const editors = [...content.querySelectorAll<HTMLTextAreaElement>('[data-zoom] textarea')]
+  const overflow = () =>
+    Math.max(body.scrollHeight / body.clientHeight, ...editors.map((t) => (t.clientWidth ? t.scrollWidth / t.clientWidth : 1)))
   if (content.querySelector('[data-zoom]')) {
-    for (let i = 0, dz = 1.55; i < 4; i++) {
-      const over = body.scrollHeight / body.clientHeight
-      if (over <= 1.005 || dz <= 1.15) break
-      dz = Math.max(1.15, (dz / over) * 0.98)
+    for (let i = 0, dz = MAX_ZOOM; i < 12; i++) {
+      const over = overflow()
+      if (over <= 1.005 || dz <= 1.2) break
+      dz = Math.max(1.2, (dz / Math.min(over, 1.6)) * 0.98)
       content.style.setProperty('--deck-zoom', String(dz))
     }
   }
@@ -241,8 +247,16 @@ function Notes({ children }: { children?: ReactNode }) {
 }
 
 /** Blocs côte à côte. */
-function Columns({ children, className = '' }: { children?: ReactNode; className?: string }) {
-  return <div className={`grid auto-cols-fr grid-flow-col gap-12 ${className}`}>{children}</div>
+function Columns({ children, className = '', ratio }: { children?: ReactNode; className?: string; ratio?: string }) {
+  const template = ratio
+    ?.split(':')
+    .map((x) => `minmax(0, ${Number(x) || 1}fr)`)
+    .join(' ')
+  return (
+    <div className={`grid auto-cols-fr grid-flow-col gap-12 ${className}`} style={template ? { gridTemplateColumns: template } : undefined}>
+      {children}
+    </div>
+  )
 }
 
 /** Une formule mise en valeur. */
