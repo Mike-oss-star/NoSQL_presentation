@@ -5,7 +5,10 @@ import { nf, pct } from '../lib/format'
 
 const random = makeRandom(7)
 
-/** Les k positions d'un mot (double hachage : h1 + i·h2 mod m). */
+/** Une adresse IPv4 au hasard. */
+const randomIp = () => Array.from({ length: 4 }, () => 1 + Math.floor(random() * 254)).join('.')
+
+/** Les k positions d'un élément (double hachage : h1 + i·h2 mod m). */
 function hashed(word: string, m: number, k: number) {
   const a = h32(word, 1)
   const b = h32(word, 2) | 1
@@ -18,15 +21,22 @@ type Message = { tone: 'ok' | 'bad' | 'info'; text: ReactNode }
  * Filtre de Bloom de m bits et k fonctions de hachage : insérer, tester, voir les faux positifs.
  * @param m taille initiale (16 à 64)
  * @param k nombre initial de fonctions de hachage
+ * @param fixed positions imposées pour certaines adresses (pour reproduire un exemple)
+ * @param scenario boutons de l'exemple : adresses à insérer, puis un faux positif et un absent à tester
  */
-export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed }: { m?: number; k?: number; fixed?: Record<string, number[]> }) {
+export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
+  m?: number
+  k?: number
+  fixed?: Record<string, number[]>
+  scenario?: { insert: string[]; falsePositive: string; absent: string }
+}) {
   /** Positions imposées par `fixed` (pour reproduire un exemple), tant que m et k n'ont pas changé. */
   const positions = (w: string, m: number, k: number) => (fixed?.[w] && m === m0 && k === k0 ? fixed[w] : hashed(w, m, k))
   const [m, setM] = useState(m0)
   const [k, setK] = useState(k0)
   const [bits, setBits] = useState<number[]>(() => Array(m0).fill(0))
   const [words, setWords] = useState<string[]>([])
-  const [word, setWord] = useState('chat')
+  const [word, setWord] = useState(scenario?.insert[0] ?? '198.51.100.4')
   const [marked, setMarked] = useState<number[]>([])
   const [zero, setZero] = useState(-1)
   const [tests, setTests] = useState({ total: 0, fp: 0 })
@@ -100,23 +110,28 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed }: { m?: number; k?: 
         <input
           className={`${inputClass} w-40`}
           value={word}
-          aria-label="Mot"
+          aria-label="Adresse IP"
           onChange={(e) => setWord(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && add(word)}
         />
         <Button variant="primary" onClick={() => add(word)}>Insérer</Button>
         <Button onClick={() => test(word)}>Tester</Button>
-        <Button onClick={() => { insert(Array.from({ length: 10 }, () => `mot${Math.floor(random() * 1e6)}`)); setMsg({ tone: 'info', text: '10 mots aléatoires insérés. Testez maintenant des mots jamais vus.' }) }}>
-          +10 mots aléatoires
+        <Button onClick={() => { insert(Array.from({ length: 10 }, () => randomIp())); setMsg({ tone: 'info', text: '10 IP aléatoires insérées. Testez maintenant des adresses jamais vues.' }) }}>
+          +10 IP aléatoires
         </Button>
         <Button onClick={() => reset()}>Vider</Button>
       </Controls>
-      <Controls>
-        <span className="text-sm text-slate-500">Scénario de la diapo 7 :</span>
-        <Button onClick={() => { insert(['chat', 'chien']); setMsg({ tone: 'info', text: '« chat » et « chien » insérés.' }) }}>Insérer chat, chien</Button>
-        <Button onClick={() => { setWord('lapin'); test('lapin') }}>Tester lapin</Button>
-        <Button onClick={() => { setWord('souris'); test('souris') }}>Tester souris</Button>
-      </Controls>
+      {scenario && (
+        <Controls>
+          <span className="text-sm text-slate-500">Exemple :</span>
+          <Button onClick={() => { insert(scenario.insert); setMsg({ tone: 'info', text: `${scenario.insert.join(' et ')} insérées.` }) }}>
+            Insérer les {scenario.insert.length} IP malveillantes
+          </Button>
+          {[scenario.falsePositive, scenario.absent].map((ip) => (
+            <Button key={ip} onClick={() => { setWord(ip); test(ip) }}>Tester {ip}</Button>
+          ))}
+        </Controls>
+      )}
 
       <div className="my-3 grid grid-cols-[repeat(auto-fill,minmax(34px,1fr))] gap-1">
         {bits.map((b, i) => (
@@ -145,7 +160,7 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed }: { m?: number; k?: 
       />
       {fixed && m === m0 && k === k0 && (
         <p className="mb-2 text-xs text-slate-500">
-          Positions fixées pour reproduire l'exemple de la diapo : {Object.entries(fixed).map(([w, p]) => `${w} → ${p.join(', ')}`).join(' · ')}. Les autres mots sont hachés.
+          Positions fixées pour reproduire l'exemple de la diapo : {Object.entries(fixed).map(([w, p]) => `${w} → ${p.join(', ')}`).join(' · ')}. Les autres adresses sont hachées.
         </p>
       )}
       <div className="flex flex-wrap gap-1">
