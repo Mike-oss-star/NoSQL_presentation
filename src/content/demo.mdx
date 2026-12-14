@@ -465,6 +465,30 @@ CF.EXISTS → 1, CF.DEL → 1, CF.EXISTS → 0 : la suppression qu'un Bloom ne p
 Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Revenons à notre question : COMBIEN d'éléments distincts ? »
 :::
 
+## Fonctionnement détaillé de HyperLogLog
+
+**HyperLogLog (HLL)** est un algorithme probabiliste d’estimation de cardinalité.
+Il utilise plusieurs registres pour améliorer la précision
+de l'estimation.
+
+. . .
+
+### Etape 1 : Hachage
+
+Chaque élément est transformé en une empreinte binaire.
+
+. . .
+
+### Etape 2 : Répartition
+
+Les premiers bits déterminent le registre utilisé.
+
+. . .
+
+### Etape 3 : Estimation
+
+Chaque registre conserve le nombre maximal de zéros observés.
+
 ## HyperLogLog : compter sans stocker
 
 ::::columns
