@@ -33,276 +33,224 @@ Les zones de code s'exécutent pour de vrai : Python dans le navigateur, et les 
 <Deck.Title title="Sacrifier une infime précision pour gagner des gigaoctets de mémoire" subtitle="Structures de données probabilistes" institute="Module NoSQL" date="Décembre 2026">
 
 <div className="mt-10 rounded-2xl border-2 border-(--m-accent) bg-white px-10 py-6 text-[40px]">
-  Vous devez compter <Deck.Alert>100 millions</Deck.Alert> d'utilisateurs uniques.
-  Combien de RAM êtes-vous prêts à dépenser pour simplement les compter ?
+  Un navigateur doit reconnaître un site malveillant <Deck.Alert>avant</Deck.Alert> de l'ouvrir.
+  Comment chercher une adresse IP parmi des millions, sans saturer la RAM ?
 </div>
 
 <Deck.Notes>
 
-**[0:00 → 1:00 · 1 min]** Objectif : accrocher avec une question concrète, sans rien expliquer encore.
+**[0:00 → 0:45 · 45 s]** Objectif : poser le cas concret qui sert de fil rouge, sans encore donner la solution.
 
-« Bonjour à toutes et à tous. Je commence par une question, et je veux une réponse chiffrée : vous devez compter 100 millions d'utilisateurs uniques (visiteurs d'un site, adresses IP, sessions). Pas les stocker pour les afficher : juste savoir combien il y en a. Combien de RAM êtes-vous prêts à payer pour ça ? 1 Go ? 10 Go ? »
+« Bonjour à toutes et à tous. Imaginez que nous concevions un navigateur. À chaque site ouvert, il doit savoir si l'adresse est dangereuse. La liste des adresses dangereuses est énorme, et la réponse doit être immédiate. Comment faire ? »
 
-Laisser 5 secondes de silence. Prendre 2 ou 3 chiffres lancés par la salle et les noter : on les réutilise à la diapo du pari mémoire.
-
-Transition : « Pour répondre, regardons ce que coûte la solution la plus naturelle : tout stocker. »
+Transition : « Commençons par décrire précisément le problème. »
 
 </Deck.Notes>
 </Deck.Title>
 
 # Le problème
 
-## Pour compter exactement, il faut tout retenir
+## Bloquer les sites malveillants
+
+Le navigateur limite l'accès aux sites identifiés comme dangereux. Leurs **adresses IP** sont réunies dans une liste, stockée en base de données.
+
+<div className="my-4 grid grid-cols-[1fr_auto_1.3fr_auto_1fr] items-center gap-6 text-center">
+  <div className="rounded-2xl border-2 border-(--m-dark)/20 bg-white px-6 py-8">Site demandé<br /><code>203.0.113.7</code></div>
+  <div className="text-[56px] text-(--m-accent)">→</div>
+  <div className="rounded-2xl border-2 border-(--m-accent) bg-white px-6 py-8">Cette IP est-elle dans<br />la liste noire ?</div>
+  <div className="text-[56px] text-(--m-accent)">→</div>
+  <div className="grid gap-4">
+    <div className="rounded-2xl bg-red-100 px-6 py-4 text-red-900">oui : bloquer</div>
+    <div className="rounded-2xl bg-green-100 px-6 py-4 text-green-900">non : ouvrir</div>
+  </div>
+</div>
+
+. . .
+
+C'est un **test d'appartenance**, répété à chaque site visité : il doit être rapide.
+
+:::notes
+**[0:45 → 1:30 · 45 s]** Objectif : traduire le besoin en une question informatique.
+
+« Les navigateurs sont notamment pensés pour limiter l'accès aux sites malveillants. Les développeurs créent donc une liste d'adresses IP dangereuses et la stockent dans une base de données. »
+
+Clic : « On ne demande ni de compter, ni de relire la liste. Une seule question : cet élément appartient-il à cet ensemble ? »
+
+Transition : « Où stocker cette liste ? Première idée : Redis. »
+:::
+
+## Première idée : un Set Redis
 
 ::::columns
 :::column
-**Flux d'événements** → **SET Redis** → **mémoire en O(n)**
+- Redis garde les données **en RAM** : l'accès est rapide.
+- Un **Set** contient des éléments uniques.
+- `SISMEMBER` répond à notre question : `1` (présente) ou `0` (absente).
 
-```
-user:4815
-user:1623
-user:4815   ← doublon
-… 100 M identifiants
-```
-
-Pour savoir que `user:4815` est un doublon, il faut se souvenir de `user:4815`. Donc de **tous** les identifiants vus.
+La réponse est **exacte**, dans les deux cas.
 :::
 :::column
-<RedisConsole title="Essayez : le SET élimine les doublons">
+<RedisConsole title="La liste noire dans un Set">
 
 ```redis
-DEL visiteurs
-SADD visiteurs alice bob alice
-SCARD visiteurs
-MEMORY USAGE visiteurs SAMPLES 0
+DEL ips:malveillantes
+SADD ips:malveillantes 198.51.100.4 198.51.100.23
+SISMEMBER ips:malveillantes 198.51.100.4
+SISMEMBER ips:malveillantes 203.0.113.7
 ```
 
 </RedisConsole>
 :::
 ::::
 
+:::notes
+**[1:30 → 2:15 · 45 s]** Objectif : montrer que la solution simple fonctionne.
+
+« Je stocke la liste dans un Set Redis. Comme Redis utilise la RAM, le navigateur obtient très vite la réponse. »
+
+Lancer la console (Ctrl+Entrée) : SADD ajoute 2 adresses, puis SISMEMBER répond 1 (dans la liste) et 0 (hors de la liste).
+
+Transition : « Ça marche. Mais que se passe-t-il quand la liste devient très grande ? »
+:::
+
+## Plus la liste grandit, plus elle coûte
+
+| Structure exacte | Recherche d'une IP | Mémoire |
+| --- | --- | --- |
+| Liste non indexée | **O(n)** : on compare les éléments un à un | **O(n)** |
+| Set Redis (table de hachage) | O(1) en moyenne | **O(n)** |
+
 . . .
 
-| Pour 100 M identifiants de 16 caractères | Mémoire | Source |
+**100 millions d'IP** × 15 caractères ≈ **1,5 Go** de texte brut, sans compter les structures internes de Redis.
+
+. . .
+
+<div className="mt-8">
+
+> La RAM coûte cher. Garder chaque adresse en mémoire n'est pas forcément optimal.
+
+</div>
+
+:::notes
+**[2:15 → 3:15 · 1 min]** Objectif : isoler les deux coûts, le temps de recherche et la mémoire.
+
+« Avec une structure classique comme une liste non indexée, il faut potentiellement parcourir chaque élément : O(n). Plus il y a d'éléments, plus la recherche est longue. »
+
+Bien distinguer : un Set Redis est une table de hachage, sa recherche est en O(1) en moyenne. Son problème à lui, c'est la MÉMOIRE, qui reste en O(n) puisqu'il conserve toutes les adresses.
+
+Clic : 1,5 Go est un plancher calculé (une IPv4 écrite en texte fait au plus 15 caractères). Le coût réel d'un élément dans un Set est mesuré dans la démonstration Redis : ne pas le dévoiler ici.
+
+Transition : « Et si on n'avait pas besoin de stocker les adresses elles-mêmes ? »
+:::
+
+# Les structures de données probabilistes
+
+## Accepter une petite erreur pour économiser la mémoire
+
+Des **fonctions de hachage** et des algorithmes probabilistes, pour répondre avec une garantie **probabiliste** plutôt que déterministe.
+
+| « Cet élément appartient-il à l'ensemble ? » | Structure exacte | Structure probabiliste |
 | --- | --- | --- |
-| Données brutes seules | ≈ 1,6 Go | 100 M × 16 octets |
-| HashSet Java / set Python | ≈ 8 à 12 Go | ordre de grandeur, selon le langage |
-| SET Redis | **? Go** | on le mesure en partie 4 |
-| HyperLogLog | **12 Ko** | taille fixe, quel que soit n |
+| Réponse | oui ou non, avec certitude | une part d'erreur est possible |
+| Ce qui est stocké | les éléments eux-mêmes | une trace compacte, issue du hachage |
+| Mémoire | élevée | **fortement réduite** |
+
+. . .
+
+Dans notre cas, la structure adaptée est le **Bloom Filter**.
 
 :::notes
-**[1:00 → 2:00 · 1 min]** Objectif : montrer que le coût d'une réponse exacte est proportionnel à n.
+**[3:15 → 4:15 · 1 min]** Objectif : présenter le compromis.
 
-« La solution naturelle : chaque événement arrive, on fait SADD dans un SET Redis, et SCARD nous donne la réponse exacte. Les doublons sont éliminés automatiquement. Parfait… sauf que pour savoir si user:4815 est un doublon, il faut se souvenir de user:4815. Donc de TOUS les identifiants vus. La mémoire est en O(n). »
+« Une structure probabiliste ne répond pas toujours avec une certitude absolue. Nous acceptons une certaine possibilité d'erreur, et en échange les recherches sont efficaces et la mémoire nécessaire diminue considérablement. »
 
-Lancer la console (Ctrl+Entrée) : SCARD répond 2, MEMORY USAGE quelques dizaines d'octets (petit SET encodé « listpack »).
+Insister : l'erreur n'est pas subie, on choisit son taux (voir les fondements mathématiques).
 
-Clic : le tableau. Données brutes 1,6 Go : le plancher absolu. Un HashSet ou un set Python ajoute objets, pointeurs, table à moitié vide : 80 à 120 octets par élément. Redis : je ne donne pas le chiffre, on va le mesurer. HyperLogLog : 12 Ko, pas Mo.
-
-Piège : ne pas présenter 8 à 12 Go comme une mesure. Les seules mesures sont celles de la partie 4 (et la zone Python de la diapo suivante, si vous la lancez).
-
-Transition : « Alors, vous, vous feriez comment ? »
+Clic : « Un exemple particulièrement intéressant pour notre liste d'IP : le Bloom Filter. »
 :::
 
-## Ce que coûte vraiment un set Python
+## Bloom Filter : « certainement absent » ou « peut-être présent »
 
-<Python title="Mesuré maintenant, dans ce navigateur">
+Il teste, vite et avec peu de mémoire, la **présence potentielle** d'un élément dans un ensemble.
 
-```python
-import sys
-
-n = 200_000
-s = {f"user:{i:016x}" for i in range(n)}
-
-table = sys.getsizeof(s)                   # la table de hachage du set
-chaines = sum(sys.getsizeof(x) for x in s)  # les objets chaîne eux-mêmes
-
-print(f"set de {n:,} identifiants de 21 caractères")
-print(f"table   : {table / n:5.1f} octets par élément")
-print(f"chaînes : {chaines / n:5.1f} octets par élément")
-total = (table + chaines) / n
-print(f"total   : {total:5.1f} octets par élément")
-print(f"→ pour 100 M : ≈ {total * 1e8 / 1e9:.1f} Go (extrapolation linéaire)")
-```
-
-</Python>
-
-<p className="small">Python tourne ici en WebAssembly 32 bits (Pyodide) : sur un CPython 64 bits, pointeurs et en-têtes sont plus gros, et le total aussi.</p>
+<div className="grid grid-cols-2 gap-10">
+  <Deck.Fragment className="rounded-2xl border-2 border-green-700 bg-green-50 px-10 py-8">
+    <div className="text-[44px] text-green-900">« Absent »</div>
+    <div className="mt-3">C'est une <b className="font-medium">certitude</b> : l'élément n'appartient pas à l'ensemble.</div>
+    <div className="mt-5 text-[32px]">Le site n'est pas dans la liste : on l'ouvre.</div>
+  </Deck.Fragment>
+  <Deck.Fragment className="rounded-2xl border-2 border-(--m-accent) bg-orange-50 px-10 py-8">
+    <div className="text-[44px] text-(--m-accent)">« Présent »</div>
+    <div className="mt-3">C'est une <b className="font-medium">possibilité</b> : l'élément est potentiellement dans l'ensemble.</div>
+    <div className="mt-5 text-[32px]">Si la réponse est fausse, c'est un <b className="font-medium">faux positif</b>.</div>
+  </Deck.Fragment>
+</div>
 
 :::notes
-Diapo optionnelle (30 s) : elle transforme l'ordre de grandeur « 8 à 12 Go » en mesure. Lancer la zone : le premier lancement charge Python (quelques secondes), les suivants sont immédiats.
+**[4:15 → 5:15 · 1 min]** La propriété à retenir de toute la partie.
 
-Lire le total par élément : 21 caractères de données, mais plusieurs fois plus en mémoire (en-tête d'objet, hachage mis en cache, table à moitié vide). Préciser que Pyodide est en 32 bits, donc en dessous d'un CPython 64 bits.
+Clic 1 : « S'il dit absent, nous avons la certitude que l'élément n'appartient pas à l'ensemble. » Autrement dit : jamais de faux négatif.
+
+Clic 2 : « S'il dit présent, nous savons seulement que l'élément est potentiellement présent. Il peut s'agir d'un faux positif. »
+
+Pour notre navigateur : aucun site de la liste ne passe à travers, mais un site sain peut être signalé à tort.
+
+Transition : « Comment une structure peut-elle être sûre du non, mais pas du oui ? Regardons de quoi elle est faite. »
 :::
 
-## Si vous deviez concevoir ce système…
-
-<Vote
-  id="debut"
-  choices={{
-    A: 'Stocker tous les identifiants (SET / HashSet exact)',
-    B: 'Stocker uniquement les empreintes (hash de 32 ou 64 bits)',
-    C: 'Utiliser une structure probabiliste (estimation à erreur contrôlée)',
-    D: 'Ne compter que les événements récents (fenêtre glissante)',
-  }}
-/>
-
-<p className="small">Exactitude, mémoire, vitesse : à grande échelle, on ne maximise pas les trois à la fois.</p>
-
-:::notes
-**[2:00 → 3:00 · 1 min] Interaction n°1 : sondage introductif (45 s).**
-
-« Si vous deviez concevoir ce système, quelle solution choisiriez-vous ? A, B, C ou D ? » Vote à main levée : reporter le nombre de mains avec les boutons +. Les comptes sont gardés et réaffichés à la conclusion.
-
-Ne pas donner la réponse : « Gardez votre choix en tête, on y reviendra à la fin. »
-
-Pour vous seulement :
-- A est exact mais coûte des Go (mesuré en partie 4).
-- B : 64 bits = 8 octets × 100 M = 800 Mo, collisions rarissimes ; 32 bits = 400 Mo mais ≈ 1,2 million de collisions → on sous-compte. B est déjà une structure probabiliste qui s'ignore.
-- C : 12 Ko avec ≈ 0,8 % d'erreur-type (HyperLogLog).
-- D change la question.
-
-Transition : « Pour comprendre C, il nous faut un seul outil : la fonction de hachage. »
-:::
-
-# Fondamentaux
-
-## Tout commence par une fonction de hachage
-
-<HashExplorer />
-
-:::incremental
-- **Déterministe** : même entrée, même empreinte. Indispensable pour retrouver un élément.
-- **Uniforme** : chaque bit vaut 0 ou 1 avec probabilité ½, comme un pile ou face.
-- **Rapide** : non cryptographique (MurmurHash, xxHash), des milliards de hachages par seconde.
-:::
-
-:::notes
-**[3:00 → 4:15 · 1 min 15]** Objectif : installer l'unique brique commune aux quatre structures.
-
-Taper un identifiant dans la zone : l'empreinte change de moitié quand on change un seul caractère (uniformité, effet avalanche).
-
-Clics : les trois propriétés. Redis utilise MurmurHash64A pour HyperLogLog. TOUTES les garanties de la présentation reposent sur l'hypothèse d'uniformité.
-
-Transition : « Deux éléments différents peuvent avoir la même empreinte. »
-:::
-
-## Collisions : inévitables, mais calculables
-
-Paradoxe des anniversaires : 50 % de chances d'une collision après ≈ 1,18 × √(2<sup>b</sup>) éléments.
-**32 bits : ≈ 77 000 éléments. 64 bits : ≈ 5 milliards.**
-
-<Python title="Combien de collisions avec des empreintes de 32 bits ?">
-
-```python
-import hashlib
-
-def h32(s):
-    return int.from_bytes(hashlib.blake2b(s.encode(), digest_size=4).digest(), "big")
-
-n = 100_000
-vus, collisions = set(), 0
-for i in range(n):
-    h = h32(f"user:{i}")
-    if h in vus:
-        collisions += 1
-    vus.add(h)
-
-print(f"{n:,} identifiants, empreintes de 32 bits : {collisions} collision(s)")
-print(f"attendu ≈ n² / 2^33 = {n * n / 2**33:.2f}")
-```
-
-</Python>
-
-:::notes
-« Deux éléments différents peuvent avoir la même empreinte : c'est une collision. Avec 32 bits, 50 % de chances d'en avoir une dès 77 000 éléments ; avec 64 bits, 5 milliards. »
-
-Lancer le code, puis remplacer n par 1_000_000 : environ 116 collisions attendues. C'est pourquoi l'option B du sondage sous-compte en 32 bits.
-
-Notion clé : les structures probabilistes n'éliminent pas les collisions, elles les mettent en équation pour en borner l'effet.
-
-Piège : ne pas dire « une bonne fonction de hachage n'a pas de collisions » (principe des tiroirs).
-:::
-
-## Trois façons de se tromper, et de les mesurer
+## De quoi est fait un Bloom Filter ?
 
 ::::columns
 :::column
-**Test d'appartenance** : « x est-il dans l'ensemble ? »
-
-| | Réponse « oui » | Réponse « non » |
-| --- | --- | --- |
-| x présent | vrai positif | **faux négatif** : impossible (Bloom) |
-| x absent | **faux positif** : taux p | vrai négatif |
+**k fonctions de hachage** : chacune transforme l'élément en une position du tableau.
 :::
 :::column
-<Deck.Fragment>
+**Un tableau de m bits**, tous initialisés à 0 : c'est l'espace mémoire de la structure.
 
-**Erreur relative** (combien d'éléments distincts ?) : |n̂ − n| / n. HyperLogLog : ≈ 0,81 % d'erreur-type dans Redis.
-
-**Erreur additive** (combien de fois x ?) : Count-Min Sketch, f ≤ f̂ ≤ f + εN.
-
-</Deck.Fragment>
+<div className="flex gap-2 font-mono text-[28px]">
+  {Array.from({ length: 16 }, (_, i) => <span key={i} className="grid h-12 flex-1 place-items-center rounded border border-slate-300 bg-slate-100 text-slate-500">0</span>)}
+</div>
 :::
 ::::
 
-. . .
-
-> Un taux de faux positifs (« 1 % des absents sont déclarés présents ») n'est pas une erreur relative (« le compte est faux de 1 % »).
+<HashExplorer initial="203.0.113.7" />
 
 :::notes
-**[4:15 → 5:45 · 1 min 30]** La diapo qui évite 90 % des contresens.
+**[5:15 → 6:15 · 1 min]** Objectif : nommer k et m, les deux paramètres du filtre.
 
-« Faux positif : l'élément est absent, mais la structure répond oui. C'est l'erreur qu'acceptent Bloom et Cuckoo, avec un taux p qu'on choisit. Faux négatif : présent, mais réponse non. Un Bloom n'en produit JAMAIS. Conséquence : un non est une certitude, un oui est un peut-être. »
+« Le Bloom Filter est constitué de plusieurs fonctions de hachage, dont le nombre est noté k, et d'un tableau de bits initialisé à zéro, dont la taille est notée m. »
 
-Clic : pour le comptage, on mesure l'erreur relative ; pour le CMS, l'erreur est additive (au plus εN, N = taille totale du flux).
+Dans la zone : modifier l'adresse. La même entrée donne toujours la même empreinte, et un seul caractère changé modifie environ la moitié des bits. Les positions sont donc réparties uniformément dans le tableau.
 
-Exemples : FP = un antispam qui bloque un e-mail légitime ; FN = un antivirus qui laisse passer un virus connu.
-
-Piège : 0,81 % est une erreur-TYPE, pas une borne. ≈ 68 % des estimations à ±0,81 %, ≈ 95 % à ±1,62 %.
+Transition : « Nous verrons comment choisir k et m. D'abord, voyons le filtre fonctionner. »
 :::
 
-## Probabiliste ne veut pas dire imprécis
+## Le Bloom Filter en action
 
-*L'erreur est un paramètre de conception, pas un accident.*
-
-| Structure | On règle… | On obtient… | Hypothèse principale |
-| --- | --- | --- | --- |
-| Bloom Filter | m/n bits par élément, k hachages | p = 1 % avec 9,6 bits/élém. ; 0,1 % avec 14,4 | hachages uniformes, n ≤ capacité |
-| Cuckoo Filter | empreinte f, bucket b | ε ≈ 2b / 2<sup>f</sup> | table non saturée (≈ 95 % max) |
-| HyperLogLog | m = 2<sup>p</sup> registres | erreur-type ≈ 1,04 / √m | hachage uniforme, régime asymptotique |
-| Count-Min Sketch | largeur w, profondeur d | f̂ ≤ f + εN avec probabilité ≥ 1 − δ | incréments positifs uniquement |
-
-Plus de mémoire → moins d'erreur, selon une loi connue à l'avance. **On dimensionne avant de déployer.**
+<BloomFilter
+  m={16}
+  k={3}
+  fixed={{ '198.51.100.4': [1, 6, 11], '198.51.100.23': [3, 6, 14], '203.0.113.7': [1, 3, 14], '192.0.2.44': [3, 8, 11] }}
+  scenario={{ insert: ['198.51.100.4', '198.51.100.23'], falsePositive: '203.0.113.7', absent: '192.0.2.44' }}
+/>
 
 :::notes
-**[5:45 → 7:00 · 1 min 15]** Désamorcer l'objection « probabiliste = pas fiable ».
-
-Parcourir le tableau rapidement : Bloom, diviser p par 10 coûte ≈ 4,8 bits de plus par élément ; Cuckoo, la taille de l'empreinte fixe l'erreur ; HLL, ×4 mémoire → ÷2 erreur ; CMS, deux boutons ε et δ.
-
-Colonne hypothèse : chaque garantie est vraie SOUS des hypothèses. Deux fois plus d'éléments que prévu dans un Bloom → le taux de FP explose.
-
-Transition : « Première question : est-ce que cet élément existe ? »
-:::
-
-# Les quatre structures
-
-## Bloom Filter : « peut-être » ou « certainement pas »
-
-<BloomFilter m={16} k={3} fixed={{ chat: [1, 6, 11], chien: [3, 6, 14], lapin: [1, 3, 14], souris: [3, 8, 11] }} />
-
-:::notes
-**[7:00 → 8:30 · 1 min 30] Interaction n°3 : animation Bloom.**
+**[6:15 → 7:45 · 1 min 30] Interaction n°3 : animation Bloom.**
 
 « Un tableau de m bits à 0 et k fonctions de hachage ; ici m = 16, k = 3. »
-1. « Insérer chat, chien » : chat → 1, 6, 11 ; chien → 3, 6, 14. Le bit 6 est partagé. On ne stocke PAS les mots.
-2. « Tester lapin » → 1, 3, 14 : tous à 1, mais lapin n'a jamais été inséré → faux positif.
-3. « Tester souris » → 3, 8, 11 : le bit 8 vaut 0 → absent, CERTAINEMENT. Demander : « pourquoi souris est-il forcément absent ? »
+1. « Insérer les 2 IP malveillantes » : 198.51.100.4 → 1, 6, 11 ; 198.51.100.23 → 3, 6, 14. Le bit 6 est partagé. On ne stocke PAS les adresses.
+2. « Tester 203.0.113.7 » → 1, 3, 14 : tous à 1, mais cette adresse n'a jamais été insérée → faux positif.
+3. « Tester 192.0.2.44 » → 3, 8, 11 : le bit 8 vaut 0 → absente, CERTAINEMENT. Demander : « pourquoi est-elle forcément absente ? » (Si elle avait été insérée, le bit 8 serait à 1.)
 
-Puis « +10 mots aléatoires » : le tableau se remplit, la probabilité théorique grimpe.
+Puis « +10 IP aléatoires » : le tableau se remplit, la probabilité théorique grimpe.
 
-Pas de suppression : remettre le bit 6 à 0 pour retirer chat ferait disparaître chien.
+Pas de suppression : remettre le bit 6 à 0 pour retirer la première adresse ferait disparaître la seconde.
+
+Transition : « Le taux d'erreur dépend de k et de m. Intéressons-nous aux fondements mathématiques. »
 :::
+
+# Fondements mathématiques du Bloom Filter
 
 ## Dimensionner un Bloom Filter
 
@@ -320,7 +268,7 @@ Pas de suppression : remettre le bit 6 à 0 pour retirer chat ferait disparaîtr
 ::::
 
 :::notes
-**[8:30 → 10:00 · 1 min 30]**
+**[7:45 → 9:00 · 1 min 15]** Objectif : montrer comment choisir k et m, et leur influence sur les faux positifs.
 
 - p ≈ (1 − e^(−kn/m))^k : après n insertions, la proportion de bits à 1 vaut 1 − e^(−kn/m) ; un FP, c'est k bits tous à 1.
 - k = (m/n) ln 2 : à l'optimum, la moitié des bits sont à 1.
@@ -412,6 +360,33 @@ Diapo optionnelle si vous avez de l'avance. Le code tient en 20 lignes : un byte
 Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insérer 2·n éléments dans le même filtre pour voir le taux exploser (≈ 16 % au lieu de 1 %).
 :::
 
+# Les autres structures
+
+## Probabiliste ne veut pas dire imprécis
+
+*L'erreur est un paramètre de conception, pas un accident.*
+
+| Structure | On règle… | On obtient… | Hypothèse principale |
+| --- | --- | --- | --- |
+| Bloom Filter | m/n bits par élément, k hachages | p = 1 % avec 9,6 bits/élém. ; 0,1 % avec 14,4 | hachages uniformes, n ≤ capacité |
+| Cuckoo Filter | empreinte f, bucket b | ε ≈ 2b / 2<sup>f</sup> | table non saturée (≈ 95 % max) |
+| HyperLogLog | m = 2<sup>p</sup> registres | erreur-type ≈ 1,04 / √m | hachage uniforme, régime asymptotique |
+| Count-Min Sketch | largeur w, profondeur d | f̂ ≤ f + εN avec probabilité ≥ 1 − δ | incréments positifs uniquement |
+
+Plus de mémoire → moins d'erreur, selon une loi connue à l'avance. **On dimensionne avant de déployer.**
+
+:::notes
+**[9:00 → 10:00 · 1 min]** Élargir au-delà du Bloom, et désamorcer l'objection « probabiliste = pas fiable ».
+
+Parcourir le tableau rapidement : Bloom, diviser p par 10 coûte ≈ 4,8 bits de plus par élément ; Cuckoo, la taille de l'empreinte fixe l'erreur ; HLL, ×4 mémoire → ÷2 erreur ; CMS, deux boutons ε et δ.
+
+Colonne hypothèse : chaque garantie est vraie SOUS des hypothèses. Deux fois plus d'éléments que prévu dans un Bloom → le taux de FP explose.
+
+Deux types d'erreur à ne pas confondre : un taux de faux positifs (« 1 % des absents sont déclarés présents ») n'est pas une erreur relative (« le compte est faux de 1 % »). Et pour HyperLogLog, 0,81 % est une erreur-TYPE, pas une borne.
+
+Transition : « Le Bloom a une limite : il ne sait pas supprimer. Une autre structure le fait. »
+:::
+
 ## Cuckoo Filter : des empreintes qui se délogent
 
 ::::columns{ratio="3:2"}
@@ -462,7 +437,7 @@ CF.EXISTS cf:sessions s-42
 :::notes
 CF.EXISTS → 1, CF.DEL → 1, CF.EXISTS → 0 : la suppression qu'un Bloom ne permet pas.
 
-Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Revenons à notre question : COMBIEN d'éléments distincts ? »
+Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Autre question fréquente : COMBIEN d'éléments distincts ? Par exemple, combien de visiteurs uniques sur un site. »
 :::
 
 ## HyperLogLog : compter sans stocker
@@ -907,7 +882,7 @@ Lire chaque scénario, laisser la salle crier la structure, la sélectionner, pu
 Si une réponse est fausse : « quelle question cette structure sait-elle poser ? »
 :::
 
-## Retour aux 100 millions d'identifiants
+## Et pour compter 100 millions de visiteurs uniques ?
 
 > À grande échelle, stocker moins d'informations peut permettre de prendre de meilleures décisions. Il ne s'agit pas de renoncer à la précision, mais de comprendre quelle précision est réellement nécessaire.
 
@@ -915,7 +890,6 @@ Si une réponse est fausse : « quelle question cette structure sait-elle poser 
 
 <Vote
   id="fin"
-  compare="debut"
   choices={{ A: 'Tout stocker', B: 'Empreintes', C: 'Structure probabiliste', D: 'Récents seulement' }}
   answer={<p>C pour compter (12 Ko). A si l'on doit relire les identifiants ; B est déjà probabiliste (collisions) et coûte 400 à 800 Mo ; D répond à une autre question, combinable avec C.</p>}
 />
@@ -925,7 +899,7 @@ Si une réponse est fausse : « quelle question cette structure sait-elle poser 
 
 « Réponse exacte : ≈ {nf((last.bpe * 1e8) / 1e9, 1)} Go dans un SET Redis, extrapolé de nos mesures. Réponse probabiliste : 12 Ko, moins de 1 % d'erreur-type. »
 
-Re-sondage : reporter les mains ; la barre grise rappelle le vote du début. Puis « Afficher la réponse ».
+« Pour compter 100 millions de visiteurs uniques, que choisiriez-vous ? » Vote à main levée : reporter les mains avec les boutons +. Puis « Afficher la réponse ».
 
 « Il n'y a pas de bonne structure dans l'absolu. Il y a une bonne question : quelle précision mon besoin exige-t-il vraiment ? »
 :::
@@ -956,9 +930,10 @@ Réserve : si vous êtes en avance, refaire la console PFMERGE.
 
 | Partie | Diapos | Durée |
 | --- | --- | --- |
-| Le problème | accroche, coût exact, sondage | 3 min |
-| Fondamentaux | hachage, erreurs, réglage | 4 min |
-| Les quatre structures | Bloom, Cuckoo, HyperLogLog, Count-Min | 10 min |
+| Le problème | accroche, liste d'IP malveillantes, Set Redis, coût | 3 min 15 |
+| Les structures de données probabilistes | compromis, Bloom Filter, k et m, simulateur | 4 min 30 |
+| Fondements mathématiques du Bloom Filter | dimensionner k et m | 1 min 15 |
+| Les autres structures | réglages, Cuckoo, HyperLogLog, Count-Min | 8 min |
 | Démonstration Redis | banc d'essai, pari, mesures | 7 min |
 | Applications | bases de données, plateformes | 3 min |
 | Décision | mini-défi, conclusion, questions | 3 min |
