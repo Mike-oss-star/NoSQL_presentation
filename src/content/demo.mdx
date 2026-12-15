@@ -444,11 +444,11 @@ Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Autre que
 
 ## HyperLogLog : principe
 
-**Problème :** combien de visiteurs uniques sur un site ?
+**HyperLogLog (HLL)** est un algorithme probabiliste d’estimation de cardinalité.
 
 . . .
 
-**HyperLogLog (HLL)** est un algorithme probabiliste d’estimation de cardinalité.
+**Problème :** combien de visiteurs uniques sur un site ? <br/><br/>
 
 . . .
 
@@ -481,12 +481,13 @@ Intuition : compter les **zéros en tête** de l'empreinte.
 | au moins 5 zéros | 1/32 | 32 |
 | au moins 10 zéros | 1/1 024 | 1 024 |
 
+<p className="small">Considérons le nombre de zéros consécutifs avant le premier bit égal à 1. On note ce nombre **L**. </p>
 <Deck.Formula>Pr(L ≥ k) = 2<sup>−k</sup></Deck.Formula>
 :::
 :::column
 **Exemple :** user 92 après hachage devient en binaire **000**1011010011100101010110110010110101100100111...<br/>
 1 chance sur 8 (2^3).
-Donc on a probablement rencontré 3 éléments <br/><br/>
+Donc on a probablement rencontré 8 éléments <br/><br/>
 Que se passe t'il lorsqu'on obtient : **00000000000000000**10110100111001... <br/>
 1 chance sur 131072 (2^17)
 :::
@@ -510,6 +511,10 @@ Clic : « Un seul maximum, c'est un seul tirage chanceux. Il faut beaucoup de pe
 
 ::::columns{ratio="2:1"}
 :::column
+HyperLogLog améliore l’approche à maximum unique en divisant les empreintes en plusieurs sous-ensembles
+appelés **registres**.
+
+
 <HyperLogLog b={4} />
 :::
 :::column
@@ -521,7 +526,7 @@ Les **p premiers bits** choisissent le registre j ; le reste donne le rang ρ = 
 
 Moyenner les inverses 2<sup>−M<sub>j</sub></sup> écrase l'influence d'un registre chanceux.
 
-<p className="small">Exemple, 8 registres M = (2,3,2,4,3,5,2,4) : Σ = 1,15625 ; m·H = 55,35 ; α₈ ≈ 0,635 → n̂ ≈ 35.</p>
+<p>**Exemple :**<br/> 8 registres M = (2,3,2,4,3,5,2,4) :<br/> Σ = 1,15625 ; m·H = 55,35 ; α₈ ≈ 0,635 → n̂ ≈ 35.</p>
 
 </Deck.Fragment>
 :::
