@@ -534,6 +534,35 @@ Console : BUCKETSIZE 4 (Redis prend 2 par défaut). CF.EXISTS → 1, CF.DEL → 
 Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Autre question fréquente : COMBIEN d'éléments distincts ? Par exemple, combien de visiteurs uniques sur un site. »
 :::
 
+# Combien d'éléments distincts ?
+
+## HyperLogLog : principe
+
+**HyperLogLog (HLL)** est un algorithme probabiliste d’estimation de cardinalité.
+
+. . .
+
+**Problème :** combien de visiteurs uniques sur un site ? <br/><br/>
+
+. . .
+
+Son principe repose sur trois idées :
+
+. . . 
+
+1. transformer chaque élément en une empreinte binaire pseudo-aléatoire à l’aide d’une **fonction de hachage**;
+
+. . .
+
+2. exploiter la rareté des longues suites de **zéros en tête** de cette empreinte;
+
+. . .
+
+3. répartir les observations dans plusieurs **registres**, puis agréger leurs statistiques à l’aide d’un estimateur
+fondé sur une moyenne harmonique.
+
+
+
 ## HyperLogLog : compter sans stocker
 
 ::::columns
@@ -546,16 +575,15 @@ Intuition : compter les **zéros en tête** de l'empreinte.
 | au moins 5 zéros | 1/32 | 32 |
 | au moins 10 zéros | 1/1 024 | 1 024 |
 
+<p className="small">Considérons le nombre de zéros consécutifs avant le premier bit égal à 1. On note ce nombre **L**. </p>
 <Deck.Formula>Pr(L ≥ k) = 2<sup>−k</sup></Deck.Formula>
 :::
 :::column
-<MultipleChoice
-  choices={{ A: 'Environ 10', B: 'Environ 100', C: 'Environ 1 000', D: 'Environ 100 000' }}
-  answer="C"
-  explanation="2¹⁰ = 1 024 : un événement de probabilité 1/1 024 trahit environ un millier d'essais. C'est l'intuition de HyperLogLog."
->
-  Quelqu'un a obtenu 10 « face » d'affilée à pile ou face. Combien de lancers a-t-il probablement faits ?
-</MultipleChoice>
+**Exemple :** user 92 après hachage devient en binaire **000**1011010011100101010110110010110101100100111...<br/>
+1 chance sur 8 (2^3).
+Donc on a probablement rencontré 8 éléments <br/><br/>
+Que se passe t'il lorsqu'on obtient : **00000000000000000**10110100111001... <br/>
+1 chance sur 131072 (2^17)
 :::
 ::::
 
@@ -577,6 +605,10 @@ Clic : « Un seul maximum, c'est un seul tirage chanceux. Il faut beaucoup de pe
 
 ::::columns{ratio="2:1"}
 :::column
+HyperLogLog améliore l’approche à maximum unique en divisant les empreintes en plusieurs sous-ensembles
+appelés **registres**.
+
+
 <HyperLogLog b={4} />
 :::
 :::column
@@ -588,7 +620,7 @@ Les **p premiers bits** choisissent le registre j ; le reste donne le rang ρ = 
 
 Moyenner les inverses 2<sup>−M<sub>j</sub></sup> écrase l'influence d'un registre chanceux.
 
-<p className="small">Exemple, 8 registres M = (2,3,2,4,3,5,2,4) : Σ = 1,15625 ; m·H = 55,35 ; α₈ ≈ 0,635 → n̂ ≈ 35.</p>
+<p>**Exemple :**<br/> 8 registres M = (2,3,2,4,3,5,2,4) :<br/> Σ = 1,15625 ; m·H = 55,35 ; α₈ ≈ 0,635 → n̂ ≈ 35.</p>
 
 </Deck.Fragment>
 :::
@@ -678,6 +710,24 @@ print(f"mémoire : {m} registres × 6 bits = {m * 6 // 8} octets")
 :::notes
 Diapo optionnelle. Changer p (14 comme Redis) et n pour voir l'erreur rester de l'ordre de 1,04/√m.
 :::
+
+## Count-Min Sketch 
+
+Le **Count-Min Sketch (CMS)** est une structure de données probabiliste permettant d’estimer la fré-
+quence des éléments d’un flux avec une mémoire limitée et fixe.
+Il repose sur plusieurs fonctions de hachage et une matrice de compteurs.
+
+## Count-Min Sketch : le principe
+
+Le CMS utilise une matrice de compteurs de dimensions (d, w) où d est la profondeur et w la largeur de la matrice <br/>
+
+. . .
+
+Lorsqu’un élément x est reçu dans le flux, le compteur correspondant est incrémenté dans chacune des **d lignes**. <br/>
+
+. . .
+
+Pour estimer la fréquence d’un élément x, le Count-Min Sketch consulte les d compteurs associés à ses fonctions de hachage 
 
 ## Count-Min Sketch : la fréquence dans un flux
 
