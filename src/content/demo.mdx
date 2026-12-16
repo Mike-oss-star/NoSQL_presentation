@@ -232,7 +232,7 @@ Transition : « Nous verrons comment choisir k et m. D'abord, voyons le filtre f
   m={16}
   k={3}
   fixed={{ '198.51.100.4': [1, 6, 11], '198.51.100.23': [3, 6, 14], '203.0.113.7': [1, 3, 14], '192.0.2.44': [3, 8, 11] }}
-  scenario={{ insert: ['198.51.100.4', '198.51.100.23'], falsePositive: '203.0.113.7', absent: '192.0.2.44' }}
+  scenario={{ insert: ['198.51.100.4', '198.51.100.23'], test: ['203.0.113.7', '192.0.2.44'] }}
 />
 
 :::notes
@@ -245,7 +245,7 @@ Transition : « Nous verrons comment choisir k et m. D'abord, voyons le filtre f
 
 Puis « +10 IP aléatoires » : le tableau se remplit, la probabilité théorique grimpe.
 
-Pas de suppression : remettre le bit 6 à 0 pour retirer la première adresse ferait disparaître la seconde.
+Garder en tête le bit 6, partagé par les deux adresses : il reviendra quand on parlera de suppression.
 
 Transition : « Le taux d'erreur dépend de k et de m. Intéressons-nous aux fondements mathématiques. »
 :::
@@ -268,7 +268,7 @@ Transition : « Le taux d'erreur dépend de k et de m. Intéressons-nous aux fon
 ::::
 
 :::notes
-**[7:45 → 9:00 · 1 min 15]** Objectif : montrer comment choisir k et m, et leur influence sur les faux positifs.
+**[7:45 → 8:45 · 1 min]** Objectif : montrer comment choisir k et m, et leur influence sur les faux positifs.
 
 - p ≈ (1 − e^(−kn/m))^k : après n insertions, la proportion de bits à 1 vaut 1 − e^(−kn/m) ; un FP, c'est k bits tous à 1.
 - k = (m/n) ln 2 : à l'optimum, la moitié des bits sont à 1.
@@ -360,6 +360,33 @@ Diapo optionnelle si vous avez de l'avance. Le code tient en 20 lignes : un byte
 Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insérer 2·n éléments dans le même filtre pour voir le taux exploser (≈ 16 % au lieu de 1 %).
 :::
 
+## Limite du Bloom Filter : la suppression
+
+:::incremental
+- Deux adresses IP peuvent activer **les mêmes positions** du tableau.
+- Remettre à 0 les bits d'une adresse efface aussi ceux **d'une autre adresse** : **faux négatifs**.
+:::
+
+<BloomFilter
+  m={16}
+  k={3}
+  fixed={{ '198.51.100.4': [1, 6, 11], '198.51.100.23': [3, 6, 14], '203.0.113.7': [1, 3, 14], '192.0.2.44': [3, 8, 11] }}
+  scenario={{ insert: ['198.51.100.4', '198.51.100.23'], remove: '198.51.100.4', test: ['198.51.100.23'] }}
+/>
+
+:::notes
+**[8:45 → 9:30 · 45 s]** C'est ici que se trouve la véritable difficulté du Bloom Filter.
+
+Clics : les deux points (le second : on perd la garantie « absent = certain »). Puis la démo :
+1. « Insérer les 2 IP malveillantes » : 198.51.100.4 → 1, 6, 11 ; 198.51.100.23 → 3, 6, 14. Le bit 6 est partagé.
+2. « Supprimer 198.51.100.4 » : on remet 1, 6 et 11 à 0. Le message signale que le bit 6 servait aussi à l'autre adresse.
+3. « Tester 198.51.100.23 » : le bit 6 vaut 0 → le filtre répond « absent » alors qu'elle est dans la liste. Faux négatif !
+
+« Pour notre navigateur, c'est grave : un site malveillant passerait le filtre. Un Bloom Filter classique ne supprime donc pas : on le reconstruit, ou on choisit une autre structure. »
+
+Transition : « Le Bloom n'est qu'une structure probabiliste parmi d'autres. »
+:::
+
 # Les autres structures
 
 ## Probabiliste ne veut pas dire imprécis
@@ -376,7 +403,7 @@ Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insér
 Plus de mémoire → moins d'erreur, selon une loi connue à l'avance. **On dimensionne avant de déployer.**
 
 :::notes
-**[9:00 → 10:00 · 1 min]** Élargir au-delà du Bloom, et désamorcer l'objection « probabiliste = pas fiable ».
+**[9:30 → 10:00 · 30 s]** Élargir au-delà du Bloom, et désamorcer l'objection « probabiliste = pas fiable ».
 
 Parcourir le tableau rapidement : Bloom, diviser p par 10 coûte ≈ 4,8 bits de plus par élément ; Cuckoo, la taille de l'empreinte fixe l'erreur ; HLL, ×4 mémoire → ÷2 erreur ; CMS, deux boutons ε et δ.
 
@@ -384,7 +411,46 @@ Colonne hypothèse : chaque garantie est vraie SOUS des hypothèses. Deux fois p
 
 Deux types d'erreur à ne pas confondre : un taux de faux positifs (« 1 % des absents sont déclarés présents ») n'est pas une erreur relative (« le compte est faux de 1 % »). Et pour HyperLogLog, 0,81 % est une erreur-TYPE, pas une borne.
 
-Transition : « Le Bloom a une limite : il ne sait pas supprimer. Une autre structure le fait. »
+Transition : « Revenons à la limite du Bloom : la suppression. Une autre structure sait le faire. »
+:::
+
+## Cuckoo Filter : supprimer sans faux négatif
+
+Au lieu de bits partagés, chaque adresse occupe **sa propre case** : son **empreinte** (quelques bits issus du hachage), rangée dans l'un de **deux seaux** possibles.
+
+<div className="grid grid-cols-3 gap-8">
+  <Deck.Fragment className="rounded-2xl border-2 border-cuckoo bg-white px-8 py-6">
+    <div className="text-[44px] text-cuckoo">1. Insérer</div>
+    <div className="mt-3">On calcule l'empreinte <b className="font-medium">f</b> et deux seaux : <span className="whitespace-nowrap">i₁ et i₂ = i₁ ⊕ h(f)</span>.</div>
+    <div className="mt-3 text-[32px]">Plus de place ? Comme le coucou, on <b className="font-medium">expulse</b> un occupant vers son autre seau.</div>
+  </Deck.Fragment>
+  <Deck.Fragment className="rounded-2xl border-2 border-cuckoo bg-white px-8 py-6">
+    <div className="text-[44px] text-cuckoo">2. Rechercher</div>
+    <div className="mt-3">On ne regarde que <b className="font-medium">2 seaux</b>.</div>
+    <div className="mt-3 text-[32px]">f absente : « absent », <b className="font-medium">certain</b>.</div>
+    <div className="mt-2 text-[32px]">f trouvée : « peut-être » (deux adresses peuvent avoir la même empreinte).</div>
+  </Deck.Fragment>
+  <Deck.Fragment className="rounded-2xl border-2 border-cuckoo bg-teal-50 px-8 py-6">
+    <div className="text-[44px] text-cuckoo">3. Supprimer</div>
+    <div className="mt-3">On retire <b className="font-medium">une copie</b> de f de l'un des deux seaux.</div>
+    <div className="mt-3 text-[32px]">Les autres adresses gardent leurs propres empreintes : <b className="font-medium">pas de faux négatif</b>.</div>
+  </Deck.Fragment>
+</div>
+
+:::notes
+**[10:00 → 10:30 · 30 s]** Objectif : montrer en quoi le Cuckoo répond à la limite du Bloom.
+
+« Le Bloom ne sait pas supprimer, parce que ses bits sont partagés. Le Cuckoo Filter, oui : il ne mélange pas les éléments dans des bits communs, chaque adresse a sa propre case. Il s'inspire du coucou, qui pond dans le nid des autres et en éjecte les occupants. »
+
+Clic 1 : insertion. L'empreinte est un petit résumé de l'adresse (8 à 16 bits). L'astuce : i₂ = i₁ XOR h(f) est réversible, donc on peut déplacer une empreinte vers son autre seau sans connaître l'adresse d'origine.
+
+Clic 2 : recherche en 2 accès mémoire. Le faux positif existe toujours : deux adresses différentes peuvent produire la même empreinte dans le même seau.
+
+Clic 3 : suppression. On enlève une seule copie de l'empreinte : la case d'une autre adresse n'est pas touchée.
+
+Piège : ne supprimer que ce qui a été inséré. Supprimer une adresse jamais insérée qui aurait la même empreinte retirerait celle d'une AUTRE adresse (faux négatif).
+
+Transition : « Voyons-le fonctionner. »
 :::
 
 ## Cuckoo Filter : des empreintes qui se délogent
@@ -408,34 +474,62 @@ Transition : « Le Bloom a une limite : il ne sait pas supprimer. Une autre stru
 <p className="small">Partial-key cuckoo hashing (Fan et al., 2014) : i₂ = i₁ ⊕ h(f), l'autre seau se calcule à partir de l'empreinte seule.</p>
 
 :::notes
-**[10:00 → 11:30 · 1 min 30]**
+**[10:30 → 11:00 · 30 s]**
 
-« Le Bloom ne sait pas supprimer. Le Cuckoo Filter, oui. Il s'inspire du coucou, qui pond dans le nid des autres et en éjecte les occupants. »
-
-Démo : « Insérer » s-42 (empreinte et deux seaux), « +4 sessions » plusieurs fois jusqu'aux déplacements en cascade, puis jusqu'à l'échec. Tester, puis supprimer s-42 et retester : absent.
+Démo : « Insérer » s-42 (empreinte et deux seaux), « +4 sessions » plusieurs fois jusqu'aux déplacements en cascade, puis jusqu'à l'échec. Montrer le remplissage au moment de l'échec : avec 2 empreintes par seau, la table n'atteint pas 95 %. Tester, puis supprimer s-42 et retester : absent.
 
 L'astuce : j = i XOR hash(f), réversible, donc on reloge une empreinte sans connaître l'élément.
 
 Pièges : supprimer un élément jamais inséré peut retirer l'empreinte d'un AUTRE (faux négatif) ; le Cuckoo peut REFUSER une insertion, il faut de la marge.
 :::
 
-## Le Cuckoo Filter dans Redis
+## Cuckoo Filter : vitesse et remplissage
 
+::::columns
+:::column
+| Opération | Accès mémoire | Coût |
+| --- | --- | --- |
+| Recherche | 2 seaux | **O(1)**, toujours |
+| Suppression | 2 seaux | **O(1)**, toujours |
+| Insertion | 2 seaux + expulsions | O(1) en moyenne |
+
+<p className="small">Bloom : k accès dispersés par opération (k = 7 pour p = 1 %).</p>
+
+<Deck.Fragment>
+
+Seaux de **4 empreintes** : on peut remplir la table jusqu'à **≈ 95 %** sans échec d'insertion.
+
+<p className="small">Seaux de 2 : ≈ 84 % ; de 1 : 50 % (Fan et al., 2014). Au-delà, les expulsions s'enchaînent et l'insertion finit par échouer.</p>
+
+</Deck.Fragment>
+:::
+:::column
 <RedisConsole title="Insérer, tester, supprimer">
 
 ```redis
 DEL cf:sessions
-CF.RESERVE cf:sessions 1000000
+CF.RESERVE cf:sessions 1000000 BUCKETSIZE 4
 CF.ADD cf:sessions s-42
 CF.EXISTS cf:sessions s-42
 CF.DEL cf:sessions s-42
 CF.EXISTS cf:sessions s-42
+CF.INFO cf:sessions
 ```
 
 </RedisConsole>
+:::
+::::
 
 :::notes
-CF.EXISTS → 1, CF.DEL → 1, CF.EXISTS → 0 : la suppression qu'un Bloom ne permet pas.
+**[11:00 → 11:30 · 30 s]** Objectif : la vitesse de chaque opération, et jusqu'où remplir la table.
+
+« Rechercher et supprimer, c'est toujours 2 seaux : un temps constant, quel que soit le nombre d'éléments. Le Bloom, lui, fait k accès dispersés en mémoire, 7 pour 1 % de faux positifs. L'insertion est en O(1) en moyenne : quand les deux seaux sont pleins, on expulse, et les expulsions deviennent plus nombreuses à mesure que la table se remplit. »
+
+Clic : « Avec des seaux de 4 empreintes, on peut utiliser la table jusqu'à environ 95 % sans problème. C'est ce qui rend le Cuckoo compact. » Avec 2 empreintes par seau, comme dans le simulateur, la limite tombe vers 84 % (sur une table de 16 cases, l'échec arrive entre 75 et 90 % environ, selon le hasard).
+
+Compromis : des seaux plus grands remplissent mieux la table, mais une recherche compare plus d'empreintes, donc ε ≈ 2b / 2^f augmente. Il faut un bit d'empreinte de plus pour garder le même taux.
+
+Console : BUCKETSIZE 4 (Redis prend 2 par défaut). CF.EXISTS → 1, CF.DEL → 1, CF.EXISTS → 0 : la suppression qu'un Bloom ne permet pas. CF.INFO montre « Bucket size 4 » et « Max iterations 20 » : le nombre maximal d'expulsions avant de déclarer l'insertion impossible.
 
 Transition : « Bloom et Cuckoo répondent à "est-ce que x existe ?". Autre question fréquente : COMBIEN d'éléments distincts ? Par exemple, combien de visiteurs uniques sur un site. »
 :::
