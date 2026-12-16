@@ -112,7 +112,8 @@
   border-radius: 6px;
   padding: 0 8px;
 }
-.deck-content pre {
+/* blocs de code des diapos ; pas la sortie des zones interactives, dessinées à la taille d'une page */
+.deck-content pre:not([data-zoom] pre) {
   font-size: 26px;
   background: #0f172a;
   color: #e2e8f0;
@@ -120,7 +121,7 @@
   padding: 20px 28px;
   overflow-x: auto;
 }
-.deck-content pre code {
+.deck-content pre:not([data-zoom] pre) code {
   background: none;
   padding: 0;
 }

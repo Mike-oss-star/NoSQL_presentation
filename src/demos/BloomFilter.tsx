@@ -22,13 +22,13 @@ type Message = { tone: 'ok' | 'bad' | 'info'; text: ReactNode }
  * @param m taille initiale (16 à 64)
  * @param k nombre initial de fonctions de hachage
  * @param fixed positions imposées pour certaines adresses (pour reproduire un exemple)
- * @param scenario boutons de l'exemple : adresses à insérer, puis un faux positif et un absent à tester
+ * @param scenario boutons de l'exemple : adresses à insérer, adresse à supprimer (ajoute aussi le bouton Supprimer), adresses à tester
  */
 export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
   m?: number
   k?: number
   fixed?: Record<string, number[]>
-  scenario?: { insert: string[]; falsePositive: string; absent: string }
+  scenario?: { insert: string[]; remove?: string; test?: string[] }
 }) {
   /** Positions imposées par `fixed` (pour reproduire un exemple), tant que m et k n'ont pas changé. */
   const positions = (w: string, m: number, k: number) => (fixed?.[w] && m === m0 && k === k0 ? fixed[w] : hashed(w, m, k))
@@ -74,6 +74,24 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
     setMsg({ tone: 'info', text: <>« {w} » → bits {p.join(', ')} mis à 1.</> })
   }
 
+  /** Ce qu'il ne faut pas faire : remettre à 0 les bits de l'élément, y compris ceux qu'il partage. */
+  const remove = (w: string) => {
+    w = w.trim()
+    if (!w) return
+    const p = positions(w, m, k)
+    const shared = p.filter((i) => words.some((o) => o !== w && positions(o, m, k).includes(i)))
+    setBits((b) => b.map((x, i) => (p.includes(i) ? 0 : x)))
+    setWords((ws) => ws.filter((o) => o !== w))
+    setMarked(p)
+    setZero(-1)
+    setMsg({
+      tone: shared.length ? 'bad' : 'info',
+      text: shared.length
+        ? <>« {w} » supprimé : bits {p.join(', ')} remis à 0. Mais le bit {shared.join(', ')} servait aussi à une autre adresse !</>
+        : <>« {w} » supprimé : bits {p.join(', ')} remis à 0.</>,
+    })
+  }
+
   const test = (w: string) => {
     w = w.trim()
     if (!w) return
@@ -83,7 +101,9 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
     setZero(z ?? -1)
     const fp = z === undefined && !words.includes(w)
     setTests((t) => ({ total: t.total + 1, fp: t.fp + (fp ? 1 : 0) }))
-    if (z !== undefined)
+    if (z !== undefined && words.includes(w))
+      setMsg({ tone: 'bad', text: <>❌ <b>Faux négatif</b> : le bit {z} vaut 0, le filtre répond « absent »… alors que « {w} » est bien dans la liste.</> })
+    else if (z !== undefined)
       setMsg({ tone: 'ok', text: <>✓ « {w} » est <b>absent, c'est certain</b> : le bit {z} vaut 0 (bits testés {p.join(', ')}).</> })
     else if (!fp)
       setMsg({ tone: 'ok', text: <>✓ « {w} » : <b>probablement présent</b>, et il a bien été inséré.</> })
@@ -116,6 +136,7 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
         />
         <Button variant="primary" onClick={() => add(word)}>Insérer</Button>
         <Button onClick={() => test(word)}>Tester</Button>
+        {scenario?.remove && <Button onClick={() => remove(word)}>Supprimer</Button>}
         <Button onClick={() => { insert(Array.from({ length: 10 }, () => randomIp())); setMsg({ tone: 'info', text: '10 IP aléatoires insérées. Testez maintenant des adresses jamais vues.' }) }}>
           +10 IP aléatoires
         </Button>
@@ -127,7 +148,10 @@ export function BloomFilter({ m: m0 = 32, k: k0 = 3, fixed, scenario }: {
           <Button onClick={() => { insert(scenario.insert); setMsg({ tone: 'info', text: `${scenario.insert.join(' et ')} insérées.` }) }}>
             Insérer les {scenario.insert.length} IP malveillantes
           </Button>
-          {[scenario.falsePositive, scenario.absent].map((ip) => (
+          {scenario.remove && (
+            <Button onClick={() => { setWord(scenario.remove!); remove(scenario.remove!) }}>Supprimer {scenario.remove}</Button>
+          )}
+          {(scenario.test ?? []).map((ip) => (
             <Button key={ip} onClick={() => { setWord(ip); test(ip) }}>Tester {ip}</Button>
           ))}
         </Controls>
