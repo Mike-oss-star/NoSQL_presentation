@@ -121,6 +121,8 @@ export function CuckooFilter() {
     )
   }
 
+  const filled = table.reduce((s, b) => s + b.length, 0)
+
   return (
     <Sim>
       <Controls>
@@ -153,7 +155,10 @@ export function CuckooFilter() {
           </div>
         ))}
       </div>
-      <p className="text-xs text-slate-500">Contour plein : seau i₁ ; pointillé : seau i₂ du dernier élément manipulé.</p>
+      <p className="text-xs text-slate-500">
+        Contour plein : seau i₁ ; pointillé : seau i₂ du dernier élément manipulé. Remplissage :{' '}
+        <b className="font-medium text-slate-800">{filled} / {BUCKETS * SLOTS} cases ({Math.round((filled / (BUCKETS * SLOTS)) * 100)} %)</b>
+      </p>
       {msg && <Note tone={msg.tone}>{msg.text}</Note>}
       {log.length > 0 && (
         <ol className="max-h-40 list-decimal overflow-auto pl-6 text-sm text-slate-500 [.reveal_&]:max-h-24">
