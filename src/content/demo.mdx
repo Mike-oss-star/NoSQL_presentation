@@ -544,13 +544,23 @@ Exemple : 8 registres, c'est pour illustrer le calcul (erreur ≈ 37 %, pas un r
 
 ## 12 Ko pour compter des milliards d'éléments
 
+**L’erreur standard relative asymptotique** de HLL est approximativement
 ::::columns
 :::column
 <Deck.Formula>erreur-type ≈ 1,04 / √m</Deck.Formula>
 
+Puisque m = 2p, augmenter p augmente la mémoire et améliore la précision. Chaque incrément de p double
+le nombre de registres et réduit l’erreur relative d’un facteur proche de √2.
+
 <HllPrecision />
+
+Ces valeurs sont des approximations asymptotiques de l’erreur-type relative, et non des garanties absolues
+sur chaque exécution.
 :::
-:::column
+::::
+
+## HyperLogLog : Redis
+
 <RedisConsole title="PFADD, PFCOUNT, PFMERGE">
 
 ```redis
@@ -563,8 +573,7 @@ PFCOUNT hll:lundi hll:mardi
 ```
 
 </RedisConsole>
-:::
-::::
+
 
 :::notes
 **[14:15 → 15:30 · 1 min 15] Point culminant (3/3).**
@@ -617,38 +626,95 @@ print(f"mémoire : {m} registres × 6 bits = {m * 6 // 8} octets")
 Diapo optionnelle. Changer p (14 comme Redis) et n pour voir l'erreur rester de l'ordre de 1,04/√m.
 :::
 
+## HyperLogLog : Ce qu'il faut retenir
+
+élément → hash binaire → index du registre → rang → maximum par registre → agrégation
+
+. . .
+
+Les trois idées essentielles sont :<br/><br/>
+
+. . .
+
+**1. Intuition probabiliste** <br/><br/>
+
+. . .
+
+**2. Partitionnement** <br/> <br/>
+
+. . .
+
+**3. Agrégation harmonique** <br/><br/>
+
+. . .
+
+HyperLogLog ne compte donc pas directement les éléments. Il estime leur nombre à partir de statistiques
+compactes extraites de leurs empreintes hachées.
+
 ## Count-Min Sketch 
 
 Le **Count-Min Sketch (CMS)** est une structure de données probabiliste permettant d’estimer la fré-
-quence des éléments d’un flux avec une mémoire limitée et fixe.
+quence des éléments d’un flux avec une mémoire limitée et fixe.<br/>
 Il repose sur plusieurs fonctions de hachage et une matrice de compteurs.
 
+. . .
+
+Il possède notamment les propriétés suivantes : <br/>
+— mémoire indépendante du nombre d’éléments distincts;<br/>
+— mise à jour rapide;<br/>
+— estimation de fréquence en temps constant par rapport à la taille du flux, pour des paramètres fixés;<br/>
+— garantie probabiliste de surestimation bornée;<br/>
+
 ## Count-Min Sketch : le principe
-
-Le CMS utilise une matrice de compteurs de dimensions (d, w) où d est la profondeur et w la largeur de la matrice <br/>
+::::columns
+:::column
+Le CMS utilise une **matrice de compteurs** de dimensions (d, w) où d est la profondeur et w la largeur de la matrice <br/>
+<Deck.Formula><i>C ∈ IN<sup> d x w</sup> ,<br/>
+C[i, j] = 0,  ∀i ∈ [1,...,d], j ∈ [0,...,w −1]</i></Deck.Formula>
+:::
+::::
 
 . . .
 
+::::columns
+:::column
 Lorsqu’un élément x est reçu dans le flux, le compteur correspondant est incrémenté dans chacune des **d lignes**. <br/>
+<Deck.Formula><i>C[i, h<sub>i</sub>(x)] ← C[i, h<sub>i</sub>(x)] + 1</i></Deck.Formula>
+:::
+::::
 
 . . .
 
+::::columns
+:::column
 Pour estimer la fréquence d’un élément x, le Count-Min Sketch consulte les d compteurs associés à ses fonctions de hachage 
+<Deck.Formula><i> f̂(x) = min C[i, h<sub>i</sub>(x)]</i></Deck.Formula>
+:::
+::::
+
 
 ## Count-Min Sketch : la fréquence dans un flux
 
-::::columns{ratio="3:2"}
-:::column
 <CountMinSketch d={4} w={12} />
-:::
+
+## Count-Min Sketch : paramètres de précision
+Le Count-Min Sketch utilise deux paramètres : <br/>
+— **ε > 0** :contrôle l’amplitude de l’erreur;<br/>
+— **δ ∈ (0,1)** : contrôle la probabilité d’échec de la garantie.
+
+. . .
+
+::::columns
 :::column
-<Deck.Formula>f ≤ f̂ ≤ f + εN</Deck.Formula>
-<p className="small">avec probabilité ≥ 1 − δ (incréments positifs)</p>
+<p className="small">avec probabilité ≥ 1 − δ, CMS vérifie</p>
+<Deck.Formula>f ≤ f̂ ≤ f + εN</Deck.Formula><br/>
+
+La largeur et la profondeur sont généralement choisies selon :
 <Deck.Formula>w = ⌈e / ε⌉ &nbsp; d = ⌈ln(1/δ)⌉</Deck.Formula>
 
 <Deck.Fragment>
 
-**Top 10 des IP sur N = 10⁹ requêtes** : ε = 10⁻⁴, δ = 1 % → w = 27 183, d = 5, ≈ 544 Ko ; erreur ≤ 100 000 requêtes par IP. Le CMS ne retient pas les IP : il faut une structure Top-K.
+**Top 10 des IP sur N = 10⁹ requêtes** : ε = 10⁻⁴, δ = 1 % → w = 27 183, d = 5, w x d = 135 915,<br/> 4o/ Compteur ≈ 544 Ko ; erreur ≤ 100 000 requêtes par IP. 
 
 </Deck.Fragment>
 :::
@@ -664,7 +730,7 @@ Démo : « Ajouter le flux », puis « Estimer » chat (exact) puis un mot rare 
 Clic : l'exemple des IP. Pièges : ε est relatif à N, pas à f(x) (le CMS est fait pour les éléments fréquents) ; pas de décrémentation ; RedisBloom dimensionne avec w = ⌈2/ε⌉ et d = ⌈log2(1/δ)⌉ (diapo suivante).
 :::
 
-## Count-Min Sketch et Top-K dans Redis
+## Count-Min Sketch dans Redis
 
 ::::columns
 :::column
@@ -679,9 +745,6 @@ CMS.INITBYPROB cms:ip 0.001 0.01
 CMS.INCRBY cms:ip 10.0.0.1 120 10.0.0.2 3 10.0.0.3 45
 CMS.QUERY cms:ip 10.0.0.1 10.0.0.9
 CMS.INFO cms:ip
-TOPK.RESERVE topk:url 3
-TOPK.ADD topk:url /a /b /a /c /a /b /d
-TOPK.LIST topk:url WITHCOUNT
 ```
 
 </RedisConsole>

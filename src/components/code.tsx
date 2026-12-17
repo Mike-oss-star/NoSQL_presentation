@@ -223,11 +223,11 @@ export function RedisConsole({ children, title }: { children?: ReactNode; title?
         )}
       </Toolbar>
       </div>
-      <div className="code-out mt-2 max-h-80 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[14px] text-slate-200">
+      <div className="code-out mt-2 h-60 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[14px] text-slate-200">
         {log.map((e, i) => (
           <div key={i} className="mb-1">
             <div className="text-sky-300">redis&gt; {e.command}</div>
-            <pre className={`whitespace-pre-wrap ${e.error ? 'text-red-300' : 'text-slate-100'}`}>{e.output}</pre>
+            <pre className={`whitespace-pre-wrap ${e.error ? 'text-red-300' : 'text-slate-100 text-xl'}`}>{e.output}</pre>
           </div>
         ))}
         {error && <p className="text-amber-300">{error}</p>}
