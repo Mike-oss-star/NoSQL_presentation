@@ -70,14 +70,29 @@ Le navigateur limite l'accès aux sites identifiés comme dangereux. Leurs **adr
 C'est un **test d'appartenance**, répété à chaque site visité : il doit être rapide.
 
 :::notes
-**[0:45 → 1:30 · 45 s]** Objectif : traduire le besoin en une question informatique.
+**[0:45 → 1:15 · 30 s]** Objectif : traduire le besoin en une question informatique.
 
 « Les navigateurs sont notamment pensés pour limiter l'accès aux sites malveillants. Les développeurs créent donc une liste d'adresses IP dangereuses et la stockent dans une base de données. »
 
 Clic : « On ne demande ni de compter, ni de relire la liste. Une seule question : cet élément appartient-il à cet ensemble ? »
 
-Transition : « Où stocker cette liste ? Première idée : Redis. »
+Transition : poser la question de la diapo suivante.
 :::
+
+<Deck.Standout>
+
+Où stocker les données ?
+
+<Deck.Notes>
+
+**[1:15 → 1:30 · 15 s]** Question à la salle.
+
+« La liste existe. Où la mettre pour que le navigateur obtienne la réponse immédiatement ? » Laisser 2 ou 3 réponses (fichier, base SQL, en mémoire…).
+
+Transition : « Première idée : Redis, parce qu'il garde tout en RAM. »
+
+</Deck.Notes>
+</Deck.Standout>
 
 ## Première idée : un Set Redis
 
@@ -104,14 +119,29 @@ SISMEMBER ips:malveillantes 203.0.113.7
 ::::
 
 :::notes
-**[1:30 → 2:15 · 45 s]** Objectif : montrer que la solution simple fonctionne.
+**[1:30 → 2:00 · 30 s]** Objectif : montrer que la solution simple fonctionne.
 
 « Je stocke la liste dans un Set Redis. Comme Redis utilise la RAM, le navigateur obtient très vite la réponse. »
 
 Lancer la console (Ctrl+Entrée) : SADD ajoute 2 adresses, puis SISMEMBER répond 1 (dans la liste) et 0 (hors de la liste).
 
-Transition : « Ça marche. Mais que se passe-t-il quand la liste devient très grande ? »
+Transition : « Ça marche. Mais… » puis la question de la diapo suivante.
 :::
+
+<Deck.Standout>
+
+Que se passe-t-il lorsque la liste devient trop grande ?
+
+<Deck.Notes>
+
+**[2:00 → 2:15 · 15 s]** Question à la salle.
+
+« Des millions, puis des centaines de millions d'adresses malveillantes : qu'est-ce qui coince ? » Attendre les deux réponses visées : la recherche peut ralentir, et la mémoire explose.
+
+Transition : « Regardons les deux coûts. »
+
+</Deck.Notes>
+</Deck.Standout>
 
 ## Plus la liste grandit, plus elle coûte
 
@@ -133,7 +163,7 @@ Transition : « Ça marche. Mais que se passe-t-il quand la liste devient très 
 </div>
 
 :::notes
-**[2:15 → 3:15 · 1 min]** Objectif : isoler les deux coûts, le temps de recherche et la mémoire.
+**[2:15 → 3:00 · 45 s]** Objectif : isoler les deux coûts, le temps de recherche et la mémoire.
 
 « Avec une structure classique comme une liste non indexée, il faut potentiellement parcourir chaque élément : O(n). Plus il y a d'éléments, plus la recherche est longue. »
 
@@ -141,8 +171,23 @@ Bien distinguer : un Set Redis est une table de hachage, sa recherche est en O(1
 
 Clic : 1,5 Go est un plancher calculé (une IPv4 écrite en texte fait au plus 15 caractères). Le coût réel d'un élément dans un Set est mesuré dans la démonstration Redis : ne pas le dévoiler ici.
 
-Transition : « Et si on n'avait pas besoin de stocker les adresses elles-mêmes ? »
+Transition : poser la question de la diapo suivante.
 :::
+
+<Deck.Standout>
+
+Et si on n'avait pas besoin de stocker les adresses elles-mêmes ?
+
+<Deck.Notes>
+
+**[3:00 → 3:15 · 15 s]** Question à la salle.
+
+Laisser un temps de silence. « Pour dire si une adresse est dans la liste, faut-il vraiment garder l'adresse entière ? » Accepter les idées (empreintes, hachage…) sans les valider tout de suite.
+
+Transition : « C'est exactement l'idée des structures de données probabilistes. »
+
+</Deck.Notes>
+</Deck.Standout>
 
 # Les structures de données probabilistes
 
@@ -375,7 +420,7 @@ Lancer : 0 faux négatif, ≈ 1 % de faux positifs. Modifier p (0.001) ou insér
 />
 
 :::notes
-**[8:45 → 9:30 · 45 s]** C'est ici que se trouve la véritable difficulté du Bloom Filter.
+**[8:45 → 10:00 · 1 min 15]** C'est ici que se trouve la véritable difficulté du Bloom Filter.
 
 Clics : les deux points (le second : on perd la garantie « absent = certain »). Puis la démo :
 1. « Insérer les 2 IP malveillantes » : 198.51.100.4 → 1, 6, 11 ; 198.51.100.23 → 3, 6, 14. Le bit 6 est partagé.
@@ -384,35 +429,10 @@ Clics : les deux points (le second : on perd la garantie « absent = certain »)
 
 « Pour notre navigateur, c'est grave : un site malveillant passerait le filtre. Un Bloom Filter classique ne supprime donc pas : on le reconstruit, ou on choisit une autre structure. »
 
-Transition : « Le Bloom n'est qu'une structure probabiliste parmi d'autres. »
+Transition : « Le Bloom n'est qu'une structure probabiliste parmi d'autres. Et l'une d'elles sait supprimer. »
 :::
 
 # Les autres structures
-
-## Probabiliste ne veut pas dire imprécis
-
-*L'erreur est un paramètre de conception, pas un accident.*
-
-| Structure | On règle… | On obtient… | Hypothèse principale |
-| --- | --- | --- | --- |
-| Bloom Filter | m/n bits par élément, k hachages | p = 1 % avec 9,6 bits/élém. ; 0,1 % avec 14,4 | hachages uniformes, n ≤ capacité |
-| Cuckoo Filter | empreinte f, bucket b | ε ≈ 2b / 2<sup>f</sup> | table non saturée (≈ 95 % max) |
-| HyperLogLog | m = 2<sup>p</sup> registres | erreur-type ≈ 1,04 / √m | hachage uniforme, régime asymptotique |
-| Count-Min Sketch | largeur w, profondeur d | f̂ ≤ f + εN avec probabilité ≥ 1 − δ | incréments positifs uniquement |
-
-Plus de mémoire → moins d'erreur, selon une loi connue à l'avance. **On dimensionne avant de déployer.**
-
-:::notes
-**[9:30 → 10:00 · 30 s]** Élargir au-delà du Bloom, et désamorcer l'objection « probabiliste = pas fiable ».
-
-Parcourir le tableau rapidement : Bloom, diviser p par 10 coûte ≈ 4,8 bits de plus par élément ; Cuckoo, la taille de l'empreinte fixe l'erreur ; HLL, ×4 mémoire → ÷2 erreur ; CMS, deux boutons ε et δ.
-
-Colonne hypothèse : chaque garantie est vraie SOUS des hypothèses. Deux fois plus d'éléments que prévu dans un Bloom → le taux de FP explose.
-
-Deux types d'erreur à ne pas confondre : un taux de faux positifs (« 1 % des absents sont déclarés présents ») n'est pas une erreur relative (« le compte est faux de 1 % »). Et pour HyperLogLog, 0,81 % est une erreur-TYPE, pas une borne.
-
-Transition : « Revenons à la limite du Bloom : la suppression. Une autre structure sait le faire. »
-:::
 
 ## Cuckoo Filter : supprimer sans faux négatif
 
