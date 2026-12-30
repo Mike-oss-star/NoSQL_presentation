@@ -1,0 +1,11 @@
+name: NoSQL-redis-bench
+
+services:
+  redis:
+    image: redis:8          # HyperLogLog et filtre de Bloom inclus
+    command: redis-server --save ""    # pas de sauvegarde sur disque pendant le test
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
